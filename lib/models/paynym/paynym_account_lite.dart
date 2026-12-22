@@ -33,6 +33,9 @@ class PaynymAccountLite {
       segwit = map["segwit"] as bool,
       taproot = map["taproot"] as bool? ?? inferTaproot(map["code"] as String);
 
+  /// False for a bare payment code that has no PayNym on paynym.rs.
+  bool get hasPaynym => nymId != code;
+
   static bool inferTaproot(String paymentCodeString) {
     try {
       final pCode = PaymentCode.fromPaymentCode(

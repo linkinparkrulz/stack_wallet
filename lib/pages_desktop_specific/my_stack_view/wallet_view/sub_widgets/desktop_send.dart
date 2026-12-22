@@ -952,7 +952,9 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
     }
 
     if (isPaynymSend) {
-      sendToController.text = widget.accountLite!.nymName;
+      sendToController.text = widget.accountLite!.hasPaynym
+          ? widget.accountLite!.nymName
+          : widget.accountLite!.code;
     }
 
     _cryptoFocus.addListener(() {

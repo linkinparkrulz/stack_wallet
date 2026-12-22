@@ -97,7 +97,7 @@ Future<List<PaynymAccountLite>> resolvePaymentCodes(
         }
       }
       return _connectionCache[code] ??
-          (keepUnknown(code) ? _lite(code, kUnnamedPaymentCode, code) : null);
+          (keepUnknown(code) ? unnamedContact(code) : null);
     }),
   );
   return resolved.nonNulls.toList();
@@ -119,6 +119,22 @@ PaynymAccountLite _lite(String nymId, String nymName, String code) {
     taproot: PaynymAccountLite.inferTaproot(code),
   );
 }
+
+/// Whether [code] is a BIP47 payment code.
+bool isPaymentCode(String code, bitcoindart.NetworkType networkType) {
+  try {
+    return PaymentCode.fromPaymentCode(
+      code,
+      networkType: networkType,
+    ).isValid();
+  } catch (_) {
+    return false;
+  }
+}
+
+/// A contact for a payment code that has no PayNym.
+PaynymAccountLite unnamedContact(String code) =>
+    _lite(code, kUnnamedPaymentCode, code);
 
 /// The PayNyms [wallet] has a BIP47 connection with on chain, other than
 /// [me]: codes it notified, and codes that notified it. A received code that

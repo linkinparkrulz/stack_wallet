@@ -41,7 +41,8 @@ class PayNymBot extends StatelessWidget {
             if (snapshot.hasData) {
               return Image.memory(snapshot.data!);
             } else if (snapshot.hasError) {
-              return const Center(child: Icon(Icons.error));
+              // paynym.rs has no avatar for a code without a PayNym
+              return const Center(child: Icon(Icons.person));
             } else {
               return const Center(); // TODO [prio=low]: Make better loading indicator.
             }

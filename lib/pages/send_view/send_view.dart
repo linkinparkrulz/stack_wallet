@@ -888,7 +888,9 @@ class _SendViewState extends ConsumerState<SendView>
     }
 
     if (isPaynymSend) {
-      sendToController.text = widget.accountLite!.nymName;
+      sendToController.text = widget.accountLite!.hasPaynym
+          ? widget.accountLite!.nymName
+          : widget.accountLite!.code;
       noteController.text = "PayNym send";
     }
 

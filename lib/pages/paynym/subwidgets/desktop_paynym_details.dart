@@ -276,7 +276,7 @@ class _PaynymDetailsPopupState extends ConsumerState<DesktopPaynymDetails> {
                       ),
                     ),
                     const SizedBox(width: 20),
-                    kDisableFollowing
+                    kDisableFollowing || !widget.accountLite.hasPaynym
                         ? const Spacer()
                         : Expanded(
                             child: PaynymFollowToggleButton(

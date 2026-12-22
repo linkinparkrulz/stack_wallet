@@ -1,3 +1,4 @@
+import 'package:bitcoindart/bitcoindart.dart' as bitcoindart;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stackwallet/models/paynym/paynym_account.dart';
 import 'package:stackwallet/models/paynym/paynym_account_lite.dart';
@@ -153,6 +154,26 @@ void main() {
         "dave",
       );
       expect(mergeContacts([lite("bob", "PM8Tbob1")], []).single.nymId, "bob");
+    });
+  });
+
+  group('raw payment codes', () {
+    const code =
+        "PM8TJYkuSdYXJnwDBq8ChfinfXv3srxhQrx3eoEwbSw51wMjdo9JJ2DsycwT3gt3zHQ7c"
+        "V1grvabMmmf1Btj6fY7tgkgSz9B8MZuR3kjYfgMLMURJCXN";
+
+    test('isPaymentCode accepts a BIP47 code only', () {
+      expect(isPaymentCode(code, bitcoindart.bitcoin), isTrue);
+      expect(isPaymentCode("+somenym", bitcoindart.bitcoin), isFalse);
+      expect(isPaymentCode(code.substring(1), bitcoindart.bitcoin), isFalse);
+      expect(isPaymentCode("${code}x", bitcoindart.bitcoin), isFalse);
+    });
+
+    test('an unnamed contact has no PayNym', () {
+      final contact = unnamedContact(code);
+      expect(contact.hasPaynym, isFalse);
+      expect(contact.nymName, kUnnamedPaymentCode);
+      expect(PaynymAccountLite("n1", "+bob", code, false).hasPaynym, isTrue);
     });
   });
 }

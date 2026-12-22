@@ -358,7 +358,7 @@ class _PaynymDetailsPopupState extends ConsumerState<PaynymDetailsPopup> {
             padding: const EdgeInsets.only(left: 24, right: 24, bottom: 24),
             child: Row(
               children: [
-                kDisableFollowing
+                kDisableFollowing || !widget.accountLite.hasPaynym
                     ? const Spacer()
                     : Expanded(
                         child: PaynymFollowToggleButton(

@@ -15,6 +15,7 @@ import '../../../utilities/format.dart';
 import '../../../utilities/text_styles.dart';
 import '../../../utilities/util.dart';
 import '../../../widgets/custom_buttons/paynym_follow_toggle_button.dart';
+import '../../../widgets/desktop/primary_button.dart';
 import 'paynym_bot.dart';
 
 class PaynymCard extends StatefulWidget {
@@ -23,11 +24,15 @@ class PaynymCard extends StatefulWidget {
     required this.walletId,
     required this.label,
     required this.paymentCodeString,
+    this.onOpen,
   });
 
   final String walletId;
   final String label;
   final String paymentCodeString;
+
+  /// Shows an Open button in place of Follow, for a code with no PayNym.
+  final VoidCallback? onOpen;
 
   @override
   State<PaynymCard> createState() => _PaynymCardState();
@@ -75,7 +80,14 @@ class _PaynymCardState extends State<PaynymCard> {
               ],
             ),
           ),
-          if (!kDisableFollowing)
+          if (widget.onOpen != null)
+            PrimaryButton(
+              width: isDesktop ? 120 : 100,
+              buttonHeight: isDesktop ? ButtonHeight.s : ButtonHeight.xl,
+              label: "Open",
+              onPressed: widget.onOpen,
+            )
+          else if (!kDisableFollowing)
             PaynymFollowToggleButton(
               walletId: widget.walletId,
               paymentCodeStringToFollow: widget.paymentCodeString,

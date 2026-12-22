@@ -17,10 +17,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../models/paynym/paynym_account.dart';
 import '../../providers/global/paynym_api_provider.dart';
 import '../../providers/providers.dart';
+import '../../providers/ui/selected_paynym_details_item_Provider.dart';
 import '../../themes/stack_colors.dart';
 import '../../utilities/constants.dart';
+import '../../utilities/my_paynym.dart';
 import '../../utilities/text_styles.dart';
 import '../../utilities/util.dart';
+import '../../wallets/wallet/wallet_mixin_interfaces/paynym_interface.dart';
 import '../../widgets/conditional_parent.dart';
 import '../../widgets/custom_buttons/app_bar_icon_button.dart';
 import '../../widgets/desktop/desktop_dialog.dart';
@@ -36,6 +39,7 @@ import '../../widgets/rounded_container.dart';
 import '../../widgets/rounded_white_container.dart';
 import '../../widgets/stack_text_field.dart';
 import '../../widgets/textfield_icon_button.dart';
+import 'dialogs/paynym_details_popup.dart';
 import 'subwidgets/featured_paynyms_widget.dart';
 import 'subwidgets/paynym_card.dart';
 
@@ -61,6 +65,9 @@ class _AddNewPaynymFollowViewState
   bool _didSearch = false;
   PaynymAccount? _searchResult;
 
+  /// A searched payment code that has no PayNym.
+  String? _searchedCode;
+
   final isDesktop = Util.isDesktop;
 
   Future<void> _search() async {
@@ -81,9 +88,32 @@ class _AddNewPaynymFollowViewState
         Navigator.of(context).pop();
       }
 
+      final wallet =
+          ref.read(pWallets).getWallet(widget.walletId) as PaynymInterface;
       setState(() {
         _searchResult = paynymAccount.value;
+        _searchedCode =
+            _searchResult == null &&
+                isPaymentCode(_searchString, wallet.networkType)
+            ? _searchString
+            : null;
       });
+    }
+  }
+
+  /// Opens the details of a payment code that has no PayNym, from which it
+  /// can be connected to and paid.
+  void _openCode(String code) {
+    final contact = unnamedContact(code);
+    if (isDesktop) {
+      ref.read(selectedPaynymDetailsItemProvider.state).state = contact;
+      Navigator.of(context, rootNavigator: true).pop();
+    } else {
+      showDialog<void>(
+        context: context,
+        builder: (context) =>
+            PaynymDetailsPopup(accountLite: contact, walletId: widget.walletId),
+      );
     }
   }
 
@@ -398,7 +428,7 @@ class _AddNewPaynymFollowViewState
             if (!isDesktop)
               SecondaryButton(label: "Search", onPressed: _search),
             if (_didSearch) const SizedBox(height: 20),
-            if (_didSearch && _searchResult == null)
+            if (_didSearch && _searchResult == null && _searchedCode == null)
               RoundedWhiteContainer(
                 borderColor: isDesktop
                     ? Theme.of(context)
@@ -430,6 +460,22 @@ class _AddNewPaynymFollowViewState
                   label: _searchResult!.nymName,
                   paymentCodeString: _searchResult!.primaryPaymentCode.code,
                   walletId: widget.walletId,
+                ),
+              ),
+            if (_didSearch && _searchedCode != null)
+              RoundedWhiteContainer(
+                padding: const EdgeInsets.all(0),
+                borderColor: isDesktop
+                    ? Theme.of(context)
+                          .extension<StackColors>()!
+                          .backgroundAppBar
+                    : null,
+                child: PaynymCard(
+                  key: UniqueKey(),
+                  label: kUnnamedPaymentCode,
+                  paymentCodeString: _searchedCode!,
+                  walletId: widget.walletId,
+                  onOpen: () => _openCode(_searchedCode!),
                 ),
               ),
           ],
