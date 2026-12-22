@@ -26,10 +26,7 @@ import '../../../widgets/qr.dart';
 import '../subwidgets/paynym_bot.dart';
 
 class PaynymQrPopup extends StatelessWidget {
-  const PaynymQrPopup({
-    super.key,
-    required this.paynymAccount,
-  });
+  const PaynymQrPopup({super.key, required this.paynymAccount});
 
   final PaynymAccount paynymAccount;
 
@@ -69,9 +66,7 @@ class PaynymQrPopup extends StatelessWidget {
                   paymentCodeString: paynymAccount.nonSegwitPaymentCode.code,
                   size: isDesktop ? 56 : 36,
                 ),
-                const SizedBox(
-                  width: 12,
-                ),
+                const SizedBox(width: 12),
                 Text(
                   paynymAccount.nymName,
                   style: isDesktop
@@ -83,8 +78,9 @@ class PaynymQrPopup extends StatelessWidget {
           ),
           if (!isDesktop)
             Container(
-              color:
-                  Theme.of(context).extension<StackColors>()!.backgroundAppBar,
+              color: Theme.of(context)
+                  .extension<StackColors>()!
+                  .backgroundAppBar,
               height: 1,
             ),
           Padding(
@@ -111,13 +107,10 @@ class PaynymQrPopup extends StatelessWidget {
                                       .extension<StackColors>()!
                                       .textSubtitle1,
                                 )
-                              : STextStyles.infoSmall(context).copyWith(
-                                  fontSize: 12,
-                                ),
+                              : STextStyles.infoSmall(context)
+                                    .copyWith(fontSize: 12),
                         ),
-                        const SizedBox(
-                          height: 6,
-                        ),
+                        const SizedBox(height: 6),
                         Text(
                           paynymAccount.nonSegwitPaymentCode.code,
                           style: isDesktop
@@ -129,9 +122,7 @@ class PaynymQrPopup extends StatelessWidget {
                                   fontSize: 12,
                                 ),
                         ),
-                        const SizedBox(
-                          height: 6,
-                        ),
+                        const SizedBox(height: 6),
                         CustomTextButton(
                           text: "Copy",
                           textSize: isDesktop ? 18 : 14,
@@ -155,9 +146,7 @@ class PaynymQrPopup extends StatelessWidget {
                     ),
                   ),
                 ),
-                const SizedBox(
-                  width: 20,
-                ),
+                const SizedBox(width: 20),
                 QR(
                   padding: const EdgeInsets.all(0),
                   size: 130,

@@ -40,20 +40,12 @@ class _PaynymCardState extends State<PaynymCard> {
   Widget build(BuildContext context) {
     return Padding(
       padding: isDesktop
-          ? const EdgeInsets.symmetric(
-              vertical: 16,
-              horizontal: 20,
-            )
+          ? const EdgeInsets.symmetric(vertical: 16, horizontal: 20)
           : const EdgeInsets.all(12),
       child: Row(
         children: [
-          PayNymBot(
-            size: 36,
-            paymentCodeString: widget.paymentCodeString,
-          ),
-          const SizedBox(
-            width: 12,
-          ),
+          PayNymBot(size: 36, paymentCodeString: widget.paymentCodeString),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -62,16 +54,14 @@ class _PaynymCardState extends State<PaynymCard> {
                   widget.label,
                   style: isDesktop
                       ? STextStyles.desktopTextExtraExtraSmall(context)
-                          .copyWith(
-                          color: Theme.of(context)
-                              .extension<StackColors>()!
-                              .textFieldActiveText,
-                        )
+                            .copyWith(
+                              color: Theme.of(context)
+                                  .extension<StackColors>()!
+                                  .textFieldActiveText,
+                            )
                       : STextStyles.w500_14(context),
                 ),
-                const SizedBox(
-                  height: 2,
-                ),
+                const SizedBox(height: 2),
                 Text(
                   Format.shorten(widget.paymentCodeString, 12, 5),
                   style: isDesktop

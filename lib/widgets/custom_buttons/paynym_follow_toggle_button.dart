@@ -328,9 +328,9 @@ class _PaynymFollowToggleButtonState
             isFollowing ? Assets.svg.userMinus : Assets.svg.userPlus,
             width: 16,
             height: 16,
-            color: Theme.of(
-              context,
-            ).extension<StackColors>()!.buttonTextSecondary,
+            color: Theme.of(context)
+                .extension<StackColors>()!
+                .buttonTextSecondary,
           ),
           onPressed: kDisableFollowing ? null : _onPressed,
         );
@@ -343,9 +343,9 @@ class _PaynymFollowToggleButtonState
             isFollowing ? Assets.svg.userMinus : Assets.svg.userPlus,
             width: 16,
             height: 16,
-            color: Theme.of(
-              context,
-            ).extension<StackColors>()!.buttonTextSecondary,
+            color: Theme.of(context)
+                .extension<StackColors>()!
+                .buttonTextSecondary,
           ),
           iconSpacing: 6,
           onPressed: kDisableFollowing ? null : _onPressed,
