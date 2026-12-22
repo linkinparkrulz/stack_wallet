@@ -8,6 +8,7 @@ import '../../../utilities/if_not_already.dart';
 import '../../../utilities/show_loading.dart';
 import '../../../utilities/text_styles.dart';
 import '../../../utilities/util.dart';
+import '../../../wallets/wallet/wallet_mixin_interfaces/paynym_interface.dart';
 import '../../../wallets/wallet/wallet_mixin_interfaces/sign_verify_interface.dart';
 import '../../../widgets/conditional_parent.dart';
 import '../../../widgets/desktop/primary_button.dart';
@@ -163,7 +164,12 @@ class _VerifyMessageFormState extends ConsumerState<VerifyMessageForm> {
           ),
           SizedBox(height: Util.isDesktop ? 20 : 12),
 
-          SelectableText("Address", style: _getStyle(context)),
+          SelectableText(
+            ref.watch(pWallets).getWallet(widget.walletId) is PaynymInterface
+                ? "Address or payment code"
+                : "Address",
+            style: _getStyle(context),
+          ),
           SizedBox(height: Util.isDesktop ? 10 : 8),
           AdaptiveTextField(
             controller: addressController,

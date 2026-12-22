@@ -26,6 +26,7 @@ import '../../../utilities/bip47_utils.dart';
 import '../../../utilities/enums/derive_path_type_enum.dart';
 import '../../../utilities/extensions/extensions.dart';
 import '../../../utilities/logger.dart';
+import '../../../utilities/my_paynym.dart';
 import '../../crypto_currency/crypto_currency.dart';
 import '../../crypto_currency/interfaces/paynym_currency_interface.dart';
 import '../../models/tx_data.dart';
@@ -445,6 +446,19 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
 
     return base64Encode(signed.signature.compact);
   }
+
+  /// Also verifies a message signed with a payment code, against the code's
+  /// notification address.
+  @override
+  Future<bool> verifyMessage(
+    String message, {
+    required String address,
+    required String signature,
+  }) => super.verifyMessage(
+    message,
+    address: notificationAddressOf(address.trim(), networkType) ?? address,
+    signature: signature,
+  );
 
   Future<TxData> preparePaymentCodeSend({
     required TxData txData,

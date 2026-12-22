@@ -132,6 +132,19 @@ bool isPaymentCode(String code, bitcoindart.NetworkType networkType) {
   }
 }
 
+/// The notification address of [code], or null if [code] is not a payment
+/// code. A message signed with a payment code is signed with the key of this
+/// address, as Samourai and Ashigaru do, so it verifies against it.
+String? notificationAddressOf(
+  String code,
+  bitcoindart.NetworkType networkType,
+) => isPaymentCode(code, networkType)
+    ? PaymentCode.fromPaymentCode(
+        code,
+        networkType: networkType,
+      ).notificationAddressP2PKH()
+    : null;
+
 /// A contact for a payment code that has no PayNym.
 PaynymAccountLite unnamedContact(String code) =>
     _lite(code, kUnnamedPaymentCode, code);

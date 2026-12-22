@@ -9,6 +9,7 @@ import '../../../utilities/if_not_already.dart';
 import '../../../utilities/show_loading.dart';
 import '../../../utilities/text_styles.dart';
 import '../../../utilities/util.dart';
+import '../../../wallets/wallet/wallet_mixin_interfaces/paynym_interface.dart';
 import '../../../wallets/wallet/wallet_mixin_interfaces/sign_verify_interface.dart';
 import '../../../widgets/conditional_parent.dart';
 import '../../../widgets/custom_buttons/blue_text_button.dart';
@@ -28,10 +29,15 @@ final class _SignState {
   final String message, signature;
   final Address? address;
 
+  /// Set when signing with this payment code, whose notification address is
+  /// [address].
+  final String? paymentCode;
+
   _SignState({
     required this.address,
     required this.message,
     required this.signature,
+    this.paymentCode,
   });
 
   bool get isValid => message.trim().isNotEmpty && address != null;
@@ -41,11 +47,17 @@ final class _SignState {
       address: address,
       message: message ?? this.message,
       signature: signature ?? this.signature,
+      paymentCode: paymentCode,
     );
   }
 
-  _SignState copyWithAddress(Address? address) {
-    return _SignState(address: address, message: message, signature: signature);
+  _SignState copyWithAddress(Address? address, {String? paymentCode}) {
+    return _SignState(
+      address: address,
+      message: message,
+      signature: signature,
+      paymentCode: paymentCode,
+    );
   }
 
   @override
@@ -74,6 +86,7 @@ class _SignMessageFormState extends ConsumerState<SignMessageForm> {
   final messageController = TextEditingController();
 
   late final VoidCallback _chooseAddress;
+  late final VoidCallback _usePaymentCode;
   late final VoidCallback _sign;
 
   TextStyle _getStyle(BuildContext context) {
@@ -168,6 +181,19 @@ class _SignMessageFormState extends ConsumerState<SignMessageForm> {
       }
     }).execute;
 
+    _usePaymentCode = IfNotAlreadyAsync<void>(() async {
+      final wallet =
+          ref.read(pWallets).getWallet(widget.walletId) as PaynymInterface;
+      final address = await wallet.getMyNotificationAddress();
+      final code = (await wallet.getPaymentCode(isSegwit: false)).toString();
+      if (mounted) {
+        ref.read(_pSignState.notifier).state = ref
+            .read(_pSignState)
+            .copyWithAddress(address, paymentCode: code)
+            .copyWith(signature: "");
+      }
+    }).execute;
+
     _sign = IfNotAlreadyAsync<void>(() async {
       Exception? ex;
 
@@ -203,6 +229,10 @@ class _SignMessageFormState extends ConsumerState<SignMessageForm> {
 
   @override
   Widget build(BuildContext context) {
+    final paymentCode = ref.watch(_pSignState.select((s) => s.paymentCode));
+    final canUsePaymentCode =
+        ref.watch(pWallets).getWallet(widget.walletId) is PaynymInterface;
+
     return ConditionalParent(
       condition: !Util.isDesktop,
       builder: (child) => Padding(
@@ -236,10 +266,12 @@ class _SignMessageFormState extends ConsumerState<SignMessageForm> {
           SizedBox(height: Util.isDesktop ? 20 : 12),
 
           DetailItem(
-            title: "Address",
+            title: paymentCode != null ? "Payment code" : "Address",
             titleStyle: _getStyle(context),
             detail:
-                ref.watch(_pSignState.select((s) => s.address))?.value ?? "",
+                paymentCode ??
+                ref.watch(_pSignState.select((s) => s.address))?.value ??
+                "",
             showEmptyDetail: true,
             detailPlaceholder: "n/a",
             noPadding: Util.isDesktop,
@@ -248,6 +280,13 @@ class _SignMessageFormState extends ConsumerState<SignMessageForm> {
               onTap: _chooseAddress,
             ),
           ),
+          if (canUsePaymentCode && paymentCode == null) ...[
+            const SizedBox(height: 8),
+            CustomTextButton(
+              text: "Sign with your payment code",
+              onTap: _usePaymentCode,
+            ),
+          ],
           SizedBox(height: Util.isDesktop ? 20 : 12),
 
           DetailItem(
