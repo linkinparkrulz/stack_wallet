@@ -39,6 +39,7 @@ import '../../widgets/rounded_container.dart';
 import '../../widgets/rounded_white_container.dart';
 import '../../widgets/toggle.dart';
 import 'add_new_paynym_follow_view.dart';
+import 'dialogs/auth47_dialog.dart';
 import 'dialogs/paynym_qr_popup.dart';
 import 'subwidgets/desktop_paynym_details.dart';
 import 'subwidgets/paynym_bot.dart';
@@ -226,6 +227,27 @@ class _PaynymHomeViewState extends ConsumerState<PaynymHomeView> {
                       ),
                     ),
                   ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: AspectRatio(
+                    aspectRatio: 1,
+                    child: AppBarIconButton(
+                      icon: SvgPicture.asset(
+                        Assets.svg.key,
+                        width: 20,
+                        height: 20,
+                        color: Theme.of(context)
+                            .extension<StackColors>()!
+                            .accentColorDark,
+                      ),
+                      onPressed: () => signInWithAuth47(
+                        context: context,
+                        ref: ref,
+                        walletId: widget.walletId,
+                      ),
+                    ),
+                  ),
+                ),
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 6),
                   child: AspectRatio(
@@ -529,6 +551,25 @@ class _PaynymHomeViewState extends ConsumerState<PaynymHomeView> {
                             ),
                           );
                         },
+                      ),
+                      const SizedBox(width: 16),
+                      SecondaryButton(
+                        label: "Sign in",
+                        width: 160,
+                        buttonHeight: ButtonHeight.l,
+                        icon: SvgPicture.asset(
+                          Assets.svg.key,
+                          width: 18,
+                          height: 18,
+                          color: Theme.of(context)
+                              .extension<StackColors>()!
+                              .textDark,
+                        ),
+                        onPressed: () => signInWithAuth47(
+                          context: context,
+                          ref: ref,
+                          walletId: widget.walletId,
+                        ),
                       ),
                     ],
                   ),
