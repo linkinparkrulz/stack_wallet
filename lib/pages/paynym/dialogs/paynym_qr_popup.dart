@@ -90,67 +90,67 @@ class PaynymQrPopup extends StatelessWidget {
               right: 24,
               bottom: 24,
             ),
-            child: Row(
+            child: Column(
               children: [
-                Expanded(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 130),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          isDesktop ? "PayNym address" : "Your PayNym address",
-                          style: isDesktop
-                              ? STextStyles.desktopTextSmall(context).copyWith(
-                                  color: Theme.of(context)
-                                      .extension<StackColors>()!
-                                      .textSubtitle1,
-                                )
-                              : STextStyles.infoSmall(context)
-                                    .copyWith(fontSize: 12),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          paynymAccount.primaryPaymentCode.code,
-                          style: isDesktop
-                              ? STextStyles.desktopTextSmall(context)
-                              : STextStyles.infoSmall(context).copyWith(
-                                  color: Theme.of(context)
-                                      .extension<StackColors>()!
-                                      .textDark,
-                                  fontSize: 12,
-                                ),
-                        ),
-                        const SizedBox(height: 6),
-                        CustomTextButton(
-                          text: "Copy",
-                          textSize: isDesktop ? 18 : 14,
-                          onTap: () async {
-                            await Clipboard.setData(
-                              ClipboardData(
-                                text: paynymAccount.primaryPaymentCode.code,
-                              ),
-                            );
-                            unawaited(
-                              showFloatingFlushBar(
-                                type: FlushBarType.info,
-                                message: "Copied to clipboard",
-                                iconAsset: Assets.svg.copy,
-                                context: context,
-                              ),
-                            );
-                          },
-                        ),
-                      ],
+                QR(
+                  padding: const EdgeInsets.all(0),
+                  size: 220,
+                  data: paynymAccount.primaryPaymentCode.code,
+                  embedded: Container(
+                    padding: const EdgeInsets.all(3),
+                    decoration: const BoxDecoration(
+                      color: Colors.white,
+                      shape: BoxShape.circle,
+                    ),
+                    child: PayNymBot(
+                      paymentCodeString: paynymAccount.primaryPaymentCode.code,
+                      size: 44,
                     ),
                   ),
                 ),
-                const SizedBox(width: 20),
-                QR(
-                  padding: const EdgeInsets.all(0),
-                  size: 130,
-                  data: paynymAccount.primaryPaymentCode.code,
+                const SizedBox(height: 16),
+                Text(
+                  isDesktop ? "PayNym address" : "Your PayNym address",
+                  style: isDesktop
+                      ? STextStyles.desktopTextSmall(context).copyWith(
+                          color: Theme.of(context)
+                              .extension<StackColors>()!
+                              .textSubtitle1,
+                        )
+                      : STextStyles.infoSmall(context).copyWith(fontSize: 12),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  paynymAccount.primaryPaymentCode.code,
+                  textAlign: TextAlign.center,
+                  style: isDesktop
+                      ? STextStyles.desktopTextSmall(context)
+                      : STextStyles.infoSmall(context).copyWith(
+                          color: Theme.of(context)
+                              .extension<StackColors>()!
+                              .textDark,
+                          fontSize: 12,
+                        ),
+                ),
+                const SizedBox(height: 6),
+                CustomTextButton(
+                  text: "Copy",
+                  textSize: isDesktop ? 18 : 14,
+                  onTap: () async {
+                    await Clipboard.setData(
+                      ClipboardData(
+                        text: paynymAccount.primaryPaymentCode.code,
+                      ),
+                    );
+                    unawaited(
+                      showFloatingFlushBar(
+                        type: FlushBarType.info,
+                        message: "Copied to clipboard",
+                        iconAsset: Assets.svg.copy,
+                        context: context,
+                      ),
+                    );
+                  },
                 ),
               ],
             ),
