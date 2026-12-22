@@ -1316,6 +1316,21 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
 
   Future<List<PaymentCode>>
   getAllPaymentCodesFromNotificationTransactions() async {
+    final codes = await getNotificationPaymentCodes();
+    return [
+      ...codes.sent,
+      ...codes.received.where(
+        (r) => codes.sent.every((s) => s.toString() != r.toString()),
+      ),
+    ];
+  }
+
+  /// The payment codes this wallet sent a notification transaction to, and
+  /// the codes that sent one to this wallet. A sent code is read back from
+  /// storage; a received one is un-blinded from the transaction, so it can be
+  /// wrong for a transaction that only looks like a notification.
+  Future<({List<PaymentCode> sent, List<PaymentCode> received})>
+  getNotificationPaymentCodes() async {
     final txns = await mainDB.isar.transactionV2s
         .where()
         .walletIdEqualTo(walletId)
@@ -1323,7 +1338,8 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
         .subTypeEqualTo(TransactionSubType.bip47Notification)
         .findAll();
 
-    final List<PaymentCode> codes = [];
+    final List<PaymentCode> sent = [];
+    final List<PaymentCode> received = [];
 
     for (final tx in txns) {
       // tx is sent so we can check the address's otherData for the code String
@@ -1346,8 +1362,8 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
                 address!.otherData!,
               );
               if (codeString != null &&
-                  codes.where((e) => e.toString() == codeString).isEmpty) {
-                codes.add(
+                  sent.where((e) => e.toString() == codeString).isEmpty) {
+                sent.add(
                   PaymentCode.fromPaymentCode(
                     codeString,
                     networkType: networkType,
@@ -1363,23 +1379,25 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
           transaction: tx,
         );
         if (unBlinded != null &&
-            codes.where((e) => e.toString() == unBlinded.toString()).isEmpty) {
-          codes.add(unBlinded);
+            received
+                .where((e) => e.toString() == unBlinded.toString())
+                .isEmpty) {
+          received.add(unBlinded);
         }
 
         final unBlindedBad = await unBlindedPaymentCodeFromTransactionBad(
           transaction: tx,
         );
         if (unBlindedBad != null &&
-            codes
+            received
                 .where((e) => e.toString() == unBlindedBad.toString())
                 .isEmpty) {
-          codes.add(unBlindedBad);
+          received.add(unBlindedBad);
         }
       }
     }
 
-    return codes;
+    return (sent: sent, received: received);
   }
 
   Future<void> checkForNotificationTransactionsTo(

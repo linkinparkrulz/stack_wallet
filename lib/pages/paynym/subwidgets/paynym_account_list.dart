@@ -13,12 +13,14 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../models/paynym/paynym_account_lite.dart';
 import '../../../providers/global/paynym_api_provider.dart';
 import '../../../providers/global/wallets_provider.dart';
 import '../../../providers/wallet/my_paynym_account_state_provider.dart';
 import '../../../themes/stack_colors.dart';
 import '../../../utilities/constants.dart';
 import '../../../utilities/logger.dart';
+import '../../../utilities/my_paynym.dart';
 import '../../../utilities/text_styles.dart';
 import '../../../utilities/util.dart';
 import '../../../wallets/wallet/wallet_mixin_interfaces/paynym_interface.dart';
@@ -26,88 +28,97 @@ import '../../../widgets/conditional_parent.dart';
 import '../../../widgets/rounded_white_container.dart';
 import 'paynym_card_button.dart';
 
-class PaynymFollowersList extends ConsumerStatefulWidget {
-  const PaynymFollowersList({
+/// Reloads the open wallet's PayNym account and its on-chain connections.
+Future<void> refreshMyPaynym(WidgetRef ref, String walletId) async {
+  try {
+    final wallet = ref.read(pWallets).getWallet(walletId) as PaynymInterface;
+    final account = await fetchMyClaimedPaynym(
+      wallet,
+      ref.read(paynymAPIProvider),
+    );
+    if (account == null) return;
+    ref.read(myPaynymAccountStateProvider.state).state = account;
+  } catch (e, s) {
+    Logging.instance.w(
+      "Failed to refresh the PayNym home page: $e",
+      error: e,
+      stackTrace: s,
+    );
+  }
+  await loadMyPaynymConnections(ref, walletId);
+}
+
+/// Loads the PayNyms the open wallet has a BIP47 connection with on chain.
+Future<void> loadMyPaynymConnections(WidgetRef ref, String walletId) async {
+  final account = ref.read(myPaynymAccountStateProvider.state).state;
+  if (account == null) return;
+  try {
+    final wallet = ref.read(pWallets).getWallet(walletId) as PaynymInterface;
+    ref
+        .read(myPaynymConnectionsProvider.state)
+        .state = await loadPaynymConnections(
+      ref.read(paynymAPIProvider),
+      wallet,
+      account,
+    );
+  } catch (e, s) {
+    Logging.instance.w(
+      "Failed to load on-chain PayNym connections: $e",
+      error: e,
+      stackTrace: s,
+    );
+  }
+}
+
+/// A list of PayNym contacts or followers.
+class PaynymAccountList extends ConsumerStatefulWidget {
+  const PaynymAccountList({
     super.key,
     required this.walletId,
+    required this.accounts,
+    required this.emptyText,
   });
 
   final String walletId;
+  final List<PaynymAccountLite> accounts;
+  final String emptyText;
 
   @override
-  ConsumerState<PaynymFollowersList> createState() =>
-      _PaynymFollowersListState();
+  ConsumerState<PaynymAccountList> createState() => _PaynymAccountListState();
 }
 
-class _PaynymFollowersListState extends ConsumerState<PaynymFollowersList> {
+class _PaynymAccountListState extends ConsumerState<PaynymAccountList> {
   final isDesktop = Util.isDesktop;
 
   BorderRadius get _borderRadiusFirst {
     return BorderRadius.only(
-      topLeft: Radius.circular(
-        Constants.size.circularBorderRadius,
-      ),
-      topRight: Radius.circular(
-        Constants.size.circularBorderRadius,
-      ),
+      topLeft: Radius.circular(Constants.size.circularBorderRadius),
+      topRight: Radius.circular(Constants.size.circularBorderRadius),
     );
   }
 
   BorderRadius get _borderRadiusLast {
     return BorderRadius.only(
-      bottomLeft: Radius.circular(
-        Constants.size.circularBorderRadius,
-      ),
-      bottomRight: Radius.circular(
-        Constants.size.circularBorderRadius,
-      ),
+      bottomLeft: Radius.circular(Constants.size.circularBorderRadius),
+      bottomRight: Radius.circular(Constants.size.circularBorderRadius),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final followers =
-        ref.watch(myPaynymAccountStateProvider.state).state?.followers;
-    final count = followers?.length ?? 0;
+    final accounts = widget.accounts;
+    final count = accounts.length;
 
     return ConditionalParent(
       condition: !isDesktop,
       builder: (child) => RefreshIndicator(
         child: child,
-        onRefresh: () async {
-          try {
-            final wallet = ref.read(pWallets).getWallet(widget.walletId)
-                as PaynymInterface;
-
-            // get payment code
-            final pCode = await wallet.getPaymentCode(
-              isSegwit: false,
-            );
-
-            // get account from api
-            final account =
-                await ref.read(paynymAPIProvider).nym(pCode.toString());
-
-            // update my account
-            if (account.value != null) {
-              ref.read(myPaynymAccountStateProvider.state).state =
-                  account.value!;
-            }
-          } catch (e, s) {
-            Logging.instance.w(
-              "Failed pull down refresh of paynym home page: $e",
-              error: e,
-              stackTrace: s,
-            );
-          }
-        },
+        onRefresh: () => refreshMyPaynym(ref, widget.walletId),
       ),
       child: ListView.separated(
         itemCount: max(count, 1),
-        separatorBuilder: (BuildContext context, int index) => Container(
-          height: 1.5,
-          color: Colors.transparent,
-        ),
+        separatorBuilder: (BuildContext context, int index) =>
+            Container(height: 1.5, color: Colors.transparent),
         itemBuilder: (BuildContext context, int index) {
           if (count == 0) {
             return RoundedWhiteContainer(
@@ -115,14 +126,14 @@ class _PaynymFollowersListState extends ConsumerState<PaynymFollowersList> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Text(
-                    "Your PayNym followers will appear here",
+                    widget.emptyText,
                     style: isDesktop
                         ? STextStyles.desktopTextExtraExtraSmall(context)
-                            .copyWith(
-                            color: Theme.of(context)
-                                .extension<StackColors>()!
-                                .textSubtitle1,
-                          )
+                              .copyWith(
+                                color: Theme.of(context)
+                                    .extension<StackColors>()!
+                                    .textSubtitle1,
+                              )
                         : STextStyles.label(context),
                   ),
                 ],
@@ -133,7 +144,7 @@ class _PaynymFollowersListState extends ConsumerState<PaynymFollowersList> {
               padding: const EdgeInsets.all(0),
               child: PaynymCardButton(
                 walletId: widget.walletId,
-                accountLite: followers![0],
+                accountLite: accounts[0],
               ),
             );
           } else {
@@ -145,14 +156,14 @@ class _PaynymFollowersListState extends ConsumerState<PaynymFollowersList> {
             }
 
             return Container(
-              key: Key("paynymCardKey_${followers![index].nymId}"),
+              key: Key("paynymCardKey_${accounts[index].nymId}"),
               decoration: BoxDecoration(
                 borderRadius: borderRadius,
                 color: Theme.of(context).extension<StackColors>()!.popupBG,
               ),
               child: PaynymCardButton(
                 walletId: widget.walletId,
-                accountLite: followers[index],
+                accountLite: accounts[index],
               ),
             );
           }

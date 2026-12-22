@@ -23,6 +23,7 @@ import '../../../utilities/enums/derive_path_type_enum.dart';
 import '../../../utilities/enums/fee_rate_type_enum.dart';
 import '../../../utilities/extensions/extensions.dart';
 import '../../../utilities/logger.dart';
+import '../../../utilities/my_paynym.dart';
 import '../../../utilities/paynym_is_api.dart';
 import '../../../utilities/tor_plain_net_option_enum.dart';
 import '../../crypto_currency/coins/firo.dart';
@@ -2077,20 +2078,17 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
             overrideAddresses: [notificationAddress],
           );
 
-          // get own payment code
-          // isSegwit does not matter here at all
-          final myCode = await (this as PaynymInterface).getPaymentCode(
-            isSegwit: false,
-          );
-
           try {
             final Set<String> codesToCheck = {};
-            final nym = await PaynymIsApi().nym(myCode.toString());
-            if (nym.value != null) {
-              for (final follower in nym.value!.followers) {
+            final nym = await findPaynymAccount(
+              PaynymIsApi(),
+              await (this as PaynymInterface).getMyPaymentCodeStrings(),
+            );
+            if (nym != null) {
+              for (final follower in nym.followers) {
                 codesToCheck.add(follower.code);
               }
-              for (final following in nym.value!.following) {
+              for (final following in nym.following) {
                 codesToCheck.add(following.code);
               }
             }

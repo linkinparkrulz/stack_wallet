@@ -1,16 +1,20 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stackwallet/models/paynym/paynym_account.dart';
+import 'package:stackwallet/models/paynym/paynym_account_lite.dart';
 import 'package:stackwallet/models/paynym/paynym_code.dart';
 import 'package:stackwallet/models/paynym/paynym_response.dart';
 import 'package:stackwallet/utilities/my_paynym.dart';
 import 'package:stackwallet/utilities/paynym_is_api.dart';
 
 class _FakeApi extends PaynymIsApi {
-  _FakeApi(this.accounts);
+  _FakeApi(this.accounts, {this.statusCode = 404});
 
   /// Accounts by any code they list.
   final Map<String, PaynymAccount> accounts;
   final List<String> looked = [];
+
+  /// Status of a lookup that finds nothing.
+  final int statusCode;
 
   @override
   Future<PaynymResponse<PaynymAccount>> nym(
@@ -19,7 +23,7 @@ class _FakeApi extends PaynymIsApi {
   ]) async {
     looked.add(code);
     final account = accounts[code];
-    return PaynymResponse(account, account == null ? 404 : 200, "");
+    return PaynymResponse(account, account == null ? statusCode : 200, "");
   }
 }
 
@@ -97,6 +101,58 @@ void main() {
       final unclaimed = _account("new", [PaynymCode(false, true, taproot)]);
       final api = _FakeApi({taproot: unclaimed});
       expect(await findPaynymAccount(api, myCodes), same(unclaimed));
+    });
+  });
+
+  group('resolvePaymentCodes', () {
+    test('names known codes and keeps unknown ones only when asked', () async {
+      final bob = _account("bob", [PaynymCode(true, false, "PM8Tbob1")]);
+      final api = _FakeApi({"PM8Tbob1": bob});
+      final contacts = await resolvePaymentCodes(api, [
+        "PM8Tbob1",
+        "PM8Tsentunknown",
+        "PM8Tjunk",
+      ], keepUnknown: (code) => code == "PM8Tsentunknown");
+
+      expect(contacts.map((e) => (e.nymId, e.nymName, e.code)), [
+        ("bob", "+bob", "PM8Tbob1"),
+        ("PM8Tsentunknown", kUnnamedPaymentCode, "PM8Tsentunknown"),
+      ]);
+    });
+
+    test('retries a lookup that failed', () async {
+      final api = _FakeApi({}, statusCode: 503);
+      await resolvePaymentCodes(api, ["PM8Tdown"], keepUnknown: (_) => false);
+      await resolvePaymentCodes(api, ["PM8Tdown"], keepUnknown: (_) => false);
+      expect(api.looked, ["PM8Tdown", "PM8Tdown"]);
+    });
+
+    test('asks paynym.rs once per code', () async {
+      final api = _FakeApi({});
+      await resolvePaymentCodes(api, ["PM8Tonce"], keepUnknown: (_) => true);
+      await resolvePaymentCodes(api, ["PM8Tonce"], keepUnknown: (_) => true);
+      expect(api.looked, ["PM8Tonce"]);
+    });
+  });
+
+  group('mergeContacts', () {
+    PaynymAccountLite lite(String id, String code) =>
+        PaynymAccountLite(id, "+$id", code, false);
+
+    test('one contact per nym, followed accounts first', () {
+      final merged = mergeContacts(
+        [lite("bob", "PM8Tbob1"), lite("carol", "PM8Tcarol")],
+        [lite("dave", "PM8Tdave"), lite("bob", "PM8Tbob2")],
+      );
+      expect(merged.map((e) => e.code), ["PM8Tbob1", "PM8Tcarol", "PM8Tdave"]);
+    });
+
+    test('works with either list empty', () {
+      expect(
+        mergeContacts([], [lite("dave", "PM8Tdave")]).single.nymId,
+        "dave",
+      );
+      expect(mergeContacts([lite("bob", "PM8Tbob1")], []).single.nymId, "bob");
     });
   });
 }

@@ -21,6 +21,7 @@ import '../../utilities/constants.dart';
 import '../../utilities/enums/sync_type_enum.dart';
 import '../../utilities/flutter_secure_storage_interface.dart';
 import '../../utilities/logger.dart';
+import '../../utilities/my_paynym.dart';
 import '../../utilities/paynym_is_api.dart';
 import '../../utilities/prefs.dart';
 import '../crypto_currency/crypto_currency.dart';
@@ -659,17 +660,15 @@ abstract class Wallet<T extends CryptoCurrency> {
       // TODO: [prio=low] handle this differently. Extra modification of this file for coin specific functionality should be avoided.
       final Set<String> codesToCheck = {};
       if (this is PaynymInterface && !viewOnly) {
-        // isSegwit does not matter here at all
-        final myCode = await (this as PaynymInterface).getPaymentCode(
-          isSegwit: false,
+        final nym = await findPaynymAccount(
+          PaynymIsApi(),
+          await (this as PaynymInterface).getMyPaymentCodeStrings(),
         );
-
-        final nym = await PaynymIsApi().nym(myCode.toString());
-        if (nym.value != null) {
-          for (final follower in nym.value!.followers) {
+        if (nym != null) {
+          for (final follower in nym.followers) {
             codesToCheck.add(follower.code);
           }
-          for (final following in nym.value!.following) {
+          for (final following in nym.following) {
             codesToCheck.add(following.code);
           }
         }

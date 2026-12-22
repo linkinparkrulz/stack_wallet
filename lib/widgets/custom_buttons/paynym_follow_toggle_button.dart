@@ -54,6 +54,19 @@ class _PaynymFollowToggleButtonState
     extends ConsumerState<PaynymFollowToggleButton> {
   final isDesktop = Util.isDesktop;
 
+  /// paynym.rs issues tokens for a claimed code of the account, which may be
+  /// the segwit or taproot code rather than the v1 code.
+  Future<String> _myClaimedCode(PaynymInterface wallet) async {
+    final claimed = ref
+        .read(myPaynymAccountStateProvider.state)
+        .state
+        ?.codes
+        .where((e) => e.claimed)
+        .firstOrNull;
+    return claimed?.code ??
+        (await wallet.getPaymentCode(isSegwit: false)).toString();
+  }
+
   Future<bool> _follow() async {
     bool loadingPopped = false;
     unawaited(
@@ -71,11 +84,11 @@ class _PaynymFollowToggleButtonState
         .read(paynymAPIProvider)
         .nym(widget.paymentCodeStringToFollow, true);
 
-    final myPCode = await wallet.getPaymentCode(isSegwit: false);
+    final myPCode = await _myClaimedCode(wallet);
 
     PaynymResponse<String> token = await ref
         .read(paynymAPIProvider)
-        .token(myPCode.toString());
+        .token(myPCode);
 
     // sign token with notification private key
     String signature = await wallet.signStringWithNotificationKey(token.value!);
@@ -94,7 +107,7 @@ class _PaynymFollowToggleButtonState
       i < 10 && result.statusCode == 401; //"401 Unauthorized - Bad signature";
       i++
     ) {
-      token = await ref.read(paynymAPIProvider).token(myPCode.toString());
+      token = await ref.read(paynymAPIProvider).token(myPCode);
 
       // sign token with notification private key
       signature = await wallet.signStringWithNotificationKey(token.value!);
@@ -189,11 +202,11 @@ class _PaynymFollowToggleButtonState
         .read(paynymAPIProvider)
         .nym(widget.paymentCodeStringToFollow, true);
 
-    final myPCode = await wallet.getPaymentCode(isSegwit: false);
+    final myPCode = await _myClaimedCode(wallet);
 
     PaynymResponse<String> token = await ref
         .read(paynymAPIProvider)
-        .token(myPCode.toString());
+        .token(myPCode);
 
     // sign token with notification private key
     String signature = await wallet.signStringWithNotificationKey(token.value!);
@@ -212,7 +225,7 @@ class _PaynymFollowToggleButtonState
       i < 10 && result.statusCode == 401; //"401 Unauthorized - Bad signature";
       i++
     ) {
-      token = await ref.read(paynymAPIProvider).token(myPCode.toString());
+      token = await ref.read(paynymAPIProvider).token(myPCode);
 
       // sign token with notification private key
       signature = await wallet.signStringWithNotificationKey(token.value!);

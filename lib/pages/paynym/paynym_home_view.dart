@@ -23,6 +23,7 @@ import '../../themes/stack_colors.dart';
 import '../../utilities/assets.dart';
 import '../../utilities/constants.dart';
 import '../../utilities/format.dart';
+import '../../utilities/my_paynym.dart';
 import '../../utilities/text_styles.dart';
 import '../../utilities/util.dart';
 import '../../widgets/conditional_parent.dart';
@@ -41,8 +42,7 @@ import 'add_new_paynym_follow_view.dart';
 import 'dialogs/paynym_qr_popup.dart';
 import 'subwidgets/desktop_paynym_details.dart';
 import 'subwidgets/paynym_bot.dart';
-import 'subwidgets/paynym_followers_list.dart';
-import 'subwidgets/paynym_following_list.dart';
+import 'subwidgets/paynym_account_list.dart';
 
 class PaynymHomeView extends ConsumerStatefulWidget {
   const PaynymHomeView({super.key, required this.walletId});
@@ -63,6 +63,15 @@ class _PaynymHomeViewState extends ConsumerState<PaynymHomeView> {
   bool _followButtonHoverState = false;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      ref.read(myPaynymConnectionsProvider.state).state = null;
+      loadMyPaynymConnections(ref, widget.walletId);
+    });
+  }
+
+  @override
   void dispose() {
     timer?.cancel();
     timer = null;
@@ -73,6 +82,11 @@ class _PaynymHomeViewState extends ConsumerState<PaynymHomeView> {
   Widget build(BuildContext context) {
     debugPrint("BUILD: $runtimeType");
     final isDesktop = Util.isDesktop;
+    final myAccount = ref.watch(myPaynymAccountStateProvider.state).state;
+    final contacts = mergeContacts(
+      myAccount?.following ?? const [],
+      ref.watch(myPaynymConnectionsProvider.state).state ?? const [],
+    );
 
     return MasterScaffold(
       isDesktop: isDesktop,
@@ -533,8 +547,7 @@ class _PaynymHomeViewState extends ConsumerState<PaynymHomeView> {
                 child: Toggle(
                   key: UniqueKey(),
                   onColor: Theme.of(context).extension<StackColors>()!.popupBG,
-                  onText:
-                      "Following (${ref.watch(myPaynymAccountStateProvider.state).state?.following.length ?? 0})",
+                  onText: "Contacts (${contacts.length})",
                   offColor: Theme.of(context)
                       .extension<StackColors>()!
                       .textFieldDefaultBG,
@@ -602,8 +615,16 @@ class _PaynymHomeViewState extends ConsumerState<PaynymHomeView> {
                   condition: !isDesktop,
                   builder: (child) => Container(child: child),
                   child: !showFollowers
-                      ? PaynymFollowingList(walletId: widget.walletId)
-                      : PaynymFollowersList(walletId: widget.walletId),
+                      ? PaynymAccountList(
+                          walletId: widget.walletId,
+                          accounts: contacts,
+                          emptyText: "Your PayNym contacts will appear here",
+                        )
+                      : PaynymAccountList(
+                          walletId: widget.walletId,
+                          accounts: myAccount?.followers ?? const [],
+                          emptyText: "Your PayNym followers will appear here",
+                        ),
                 ),
               ),
             ),

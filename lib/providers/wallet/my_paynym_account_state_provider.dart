@@ -9,7 +9,16 @@
  */
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../models/paynym/paynym_account.dart';
 
-final myPaynymAccountStateProvider =
-    StateProvider<PaynymAccount?>((ref) => null);
+import '../../models/paynym/paynym_account.dart';
+import '../../models/paynym/paynym_account_lite.dart';
+
+final myPaynymAccountStateProvider = StateProvider<PaynymAccount?>(
+  (ref) => null,
+);
+
+/// PayNyms the open wallet has a BIP47 connection with on chain. Null until
+/// loaded.
+final myPaynymConnectionsProvider = StateProvider<List<PaynymAccountLite>?>(
+  (ref) => null,
+);
