@@ -408,6 +408,14 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
     return paymentCode;
   }
 
+  /// Every payment code this wallet can share for its one notification key:
+  /// BIP47 v1, segwit, and segwit + taproot. paynym.rs may list any of them.
+  Future<List<String>> getMyPaymentCodeStrings() async => [
+    (await getPaymentCode(isSegwit: false)).toString(),
+    (await getPaymentCode(isSegwit: true)).toString(),
+    (await getPaymentCode(isSegwit: true, isTaproot: true)).toString(),
+  ];
+
   Future<Uint8List> signWithNotificationKey(Uint8List data) async {
     final myPrivateKeyNode = await deriveNotificationBip32Node();
     final pair = btc_dart.ECPair.fromPrivateKey(

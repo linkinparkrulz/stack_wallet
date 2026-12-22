@@ -428,7 +428,7 @@ class _AddNewPaynymFollowViewState
                 child: PaynymCard(
                   key: UniqueKey(),
                   label: _searchResult!.nymName,
-                  paymentCodeString: _searchResult!.nonSegwitPaymentCode.code,
+                  paymentCodeString: _searchResult!.primaryPaymentCode.code,
                   walletId: widget.walletId,
                 ),
               ),

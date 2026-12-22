@@ -270,7 +270,7 @@ class _PaynymHomeViewState extends ConsumerState<PaynymHomeView> {
                       paymentCodeString: ref
                           .watch(myPaynymAccountStateProvider.state)
                           .state!
-                          .nonSegwitPaymentCode
+                          .primaryPaymentCode
                           .code,
                     ),
                   ),
@@ -288,7 +288,7 @@ class _PaynymHomeViewState extends ConsumerState<PaynymHomeView> {
                       ref
                           .watch(myPaynymAccountStateProvider.state)
                           .state!
-                          .nonSegwitPaymentCode
+                          .primaryPaymentCode
                           .code,
                       12,
                       5,
@@ -316,7 +316,7 @@ class _PaynymHomeViewState extends ConsumerState<PaynymHomeView> {
                                 text: ref
                                     .read(myPaynymAccountStateProvider.state)
                                     .state!
-                                    .nonSegwitPaymentCode
+                                    .primaryPaymentCode
                                     .code,
                               ),
                             );
@@ -359,7 +359,7 @@ class _PaynymHomeViewState extends ConsumerState<PaynymHomeView> {
                               ShareParams(
                                 text: ref
                                     .read(myPaynymAccountStateProvider)!
-                                    .nonSegwitPaymentCode
+                                    .primaryPaymentCode
                                     .code,
                                 sharePositionOrigin: sharePositionOrigin,
                               ),
@@ -429,7 +429,7 @@ class _PaynymHomeViewState extends ConsumerState<PaynymHomeView> {
                           paymentCodeString: ref
                               .watch(myPaynymAccountStateProvider.state)
                               .state!
-                              .nonSegwitPaymentCode
+                              .primaryPaymentCode
                               .code,
                         ),
                       ),
@@ -450,7 +450,7 @@ class _PaynymHomeViewState extends ConsumerState<PaynymHomeView> {
                               ref
                                   .watch(myPaynymAccountStateProvider.state)
                                   .state!
-                                  .nonSegwitPaymentCode
+                                  .primaryPaymentCode
                                   .code,
                               12,
                               5,
@@ -479,7 +479,7 @@ class _PaynymHomeViewState extends ConsumerState<PaynymHomeView> {
                               text: ref
                                   .read(myPaynymAccountStateProvider.state)
                                   .state!
-                                  .nonSegwitPaymentCode
+                                  .primaryPaymentCode
                                   .code,
                             ),
                           );

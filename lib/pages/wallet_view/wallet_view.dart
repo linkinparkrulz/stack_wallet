@@ -41,6 +41,7 @@ import '../../utilities/clipboard_interface.dart';
 import '../../utilities/constants.dart';
 import '../../utilities/logger.dart';
 import '../../utilities/logout_wallet.dart';
+import '../../utilities/my_paynym.dart';
 import '../../utilities/show_loading.dart';
 import '../../utilities/text_styles.dart';
 import '../../wallets/crypto_currency/crypto_currency.dart';
@@ -1202,31 +1203,21 @@ class _WalletViewState extends ConsumerState<WalletView> {
                               .read(pWallets)
                               .getWallet(widget.walletId);
 
-                          final paynymInterface = wallet as PaynymInterface;
-
-                          final code = await paynymInterface.getPaymentCode(
-                            isSegwit: false,
+                          final account = await fetchMyClaimedPaynym(
+                            wallet as PaynymInterface,
+                            ref.read(paynymAPIProvider),
                           );
-
-                          final account = await ref
-                              .read(paynymAPIProvider)
-                              .nym(code.toString());
 
                           Logging.instance.d("my nym account: $account");
 
                           if (context.mounted) {
                             Navigator.of(context).pop();
 
-                            // check if account exists and for matching code to see if claimed
-                            if (account.value != null &&
-                                account.value!.nonSegwitPaymentCode.claimed
-                            // &&
-                            // account.value!.segwit
-                            ) {
+                            if (account != null) {
                               ref
                                       .read(myPaynymAccountStateProvider.state)
                                       .state =
-                                  account.value!;
+                                  account;
 
                               await Navigator.of(context).pushNamed(
                                 PaynymHomeView.routeName,

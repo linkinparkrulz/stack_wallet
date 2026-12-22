@@ -63,7 +63,7 @@ class PaynymQrPopup extends StatelessWidget {
             child: Row(
               children: [
                 PayNymBot(
-                  paymentCodeString: paynymAccount.nonSegwitPaymentCode.code,
+                  paymentCodeString: paynymAccount.primaryPaymentCode.code,
                   size: isDesktop ? 56 : 36,
                 ),
                 const SizedBox(width: 12),
@@ -112,7 +112,7 @@ class PaynymQrPopup extends StatelessWidget {
                         ),
                         const SizedBox(height: 6),
                         Text(
-                          paynymAccount.nonSegwitPaymentCode.code,
+                          paynymAccount.primaryPaymentCode.code,
                           style: isDesktop
                               ? STextStyles.desktopTextSmall(context)
                               : STextStyles.infoSmall(context).copyWith(
@@ -129,7 +129,7 @@ class PaynymQrPopup extends StatelessWidget {
                           onTap: () async {
                             await Clipboard.setData(
                               ClipboardData(
-                                text: paynymAccount.nonSegwitPaymentCode.code,
+                                text: paynymAccount.primaryPaymentCode.code,
                               ),
                             );
                             unawaited(
@@ -150,7 +150,7 @@ class PaynymQrPopup extends StatelessWidget {
                 QR(
                   padding: const EdgeInsets.all(0),
                   size: 130,
-                  data: paynymAccount.nonSegwitPaymentCode.code,
+                  data: paynymAccount.primaryPaymentCode.code,
                 ),
               ],
             ),

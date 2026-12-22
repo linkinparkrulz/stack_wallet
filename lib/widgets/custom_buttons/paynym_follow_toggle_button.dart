@@ -85,7 +85,7 @@ class _PaynymFollowToggleButtonState
         .follow(
           token.value!,
           signature,
-          followedAccount.value!.nonSegwitPaymentCode.code,
+          followedAccount.value!.primaryPaymentCode.code,
         );
 
     int i = 0;
@@ -104,7 +104,7 @@ class _PaynymFollowToggleButtonState
           .follow(
             token.value!,
             signature,
-            followedAccount.value!.nonSegwitPaymentCode.code,
+            followedAccount.value!.primaryPaymentCode.code,
           );
       await Future<void>.delayed(const Duration(milliseconds: 200));
 
@@ -138,10 +138,10 @@ class _PaynymFollowToggleButtonState
         PaynymAccountLite(
           followedAccount.value!.nymID,
           followedAccount.value!.nymName,
-          followedAccount.value!.nonSegwitPaymentCode.code,
+          followedAccount.value!.primaryPaymentCode.code,
           followedAccount.value!.segwit,
           taproot: PaynymAccountLite.inferTaproot(
-            followedAccount.value!.nonSegwitPaymentCode.code,
+            followedAccount.value!.primaryPaymentCode.code,
           ),
         ),
       );
@@ -203,7 +203,7 @@ class _PaynymFollowToggleButtonState
         .unfollow(
           token.value!,
           signature,
-          followedAccount.value!.nonSegwitPaymentCode.code,
+          followedAccount.value!.primaryPaymentCode.code,
         );
 
     int i = 0;
@@ -222,7 +222,7 @@ class _PaynymFollowToggleButtonState
           .unfollow(
             token.value!,
             signature,
-            followedAccount.value!.nonSegwitPaymentCode.code,
+            followedAccount.value!.primaryPaymentCode.code,
           );
       await Future<void>.delayed(const Duration(milliseconds: 200));
       Logging.instance.d("PayNym unfollow result: $result");

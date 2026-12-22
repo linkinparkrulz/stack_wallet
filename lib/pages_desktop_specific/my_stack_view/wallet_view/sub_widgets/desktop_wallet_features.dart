@@ -38,6 +38,7 @@ import '../../../../utilities/amount/amount.dart';
 import '../../../../utilities/assets.dart';
 import '../../../../utilities/constants.dart';
 import '../../../../utilities/logger.dart';
+import '../../../../utilities/my_paynym.dart';
 import '../../../../utilities/text_styles.dart';
 import '../../../../wallets/crypto_currency/coins/banano.dart';
 import '../../../../wallets/crypto_currency/coins/firo.dart';
@@ -321,24 +322,18 @@ class _DesktopWalletFeaturesState extends ConsumerState<DesktopWalletFeatures> {
       ),
     );
 
-    final wallet =
-        ref.read(pWallets).getWallet(widget.walletId) as PaynymInterface;
-
-    final code = await wallet.getPaymentCode(isSegwit: false);
-
-    final account = await ref.read(paynymAPIProvider).nym(code.toString());
+    final account = await fetchMyClaimedPaynym(
+      ref.read(pWallets).getWallet(widget.walletId) as PaynymInterface,
+      ref.read(paynymAPIProvider),
+    );
 
     Logging.instance.d("my nym account: $account");
 
     if (mounted) {
       Navigator.of(context, rootNavigator: true).pop();
 
-      // check if account exists and for matching code to see if claimed
-      if (account.value != null && account.value!.nonSegwitPaymentCode.claimed
-      // &&
-      // account.value!.segwit
-      ) {
-        ref.read(myPaynymAccountStateProvider.state).state = account.value!;
+      if (account != null) {
+        ref.read(myPaynymAccountStateProvider.state).state = account;
 
         await Navigator.of(context)
             .pushNamed(PaynymHomeView.routeName, arguments: widget.walletId);

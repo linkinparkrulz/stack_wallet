@@ -24,8 +24,19 @@ class PaynymAccount {
   /// list of nymId
   final List<PaynymAccountLite> following;
 
-  PaynymCode get nonSegwitPaymentCode =>
-      codes.firstWhere((element) => !element.segwit);
+  /// The code to show and share. Prefers the BIP47 v1 code, which every BIP47
+  /// wallet can read, and falls back to the first code for accounts that were
+  /// created with a segwit or taproot code only.
+  PaynymCode get primaryPaymentCode =>
+      codes.firstWhere((e) => !e.segwit, orElse: () => codes.first);
+
+  /// Whether one of [myCodes] is claimed on this account.
+  bool isClaimedBy(Iterable<String> myCodes) =>
+      codes.any((e) => e.claimed && myCodes.contains(e.code));
+
+  /// The codes in [myCodes] that this account does not list yet.
+  List<String> missingCodes(Iterable<String> myCodes) =>
+      myCodes.where((c) => codes.every((e) => e.code != c)).toList();
 
   PaynymAccount(
     this.nymID,

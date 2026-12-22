@@ -14,11 +14,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import '../../models/paynym/created_paynym.dart';
 import '../../providers/global/paynym_api_provider.dart';
 import '../../providers/global/wallets_provider.dart';
 import '../../providers/wallet/my_paynym_account_state_provider.dart';
 import '../../themes/stack_colors.dart';
 import '../../utilities/assets.dart';
+import '../../utilities/logger.dart';
+import '../../utilities/my_paynym.dart';
 import '../../utilities/text_styles.dart';
 import '../../utilities/util.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/paynym_interface.dart';
@@ -30,6 +33,7 @@ import '../../widgets/desktop/primary_button.dart';
 import '../wallet_view/wallet_view.dart';
 import 'dialogs/claiming_paynym_dialog.dart';
 import 'paynym_home_view.dart';
+import 'subwidgets/paynym_bot.dart';
 
 class PaynymClaimView extends ConsumerStatefulWidget {
   const PaynymClaimView({super.key, required this.walletId});
@@ -43,25 +47,57 @@ class PaynymClaimView extends ConsumerStatefulWidget {
 }
 
 class _PaynymClaimViewState extends ConsumerState<PaynymClaimView> {
-  // Future<bool> _addSegwitCode(PaynymAccount myAccount) async {
-  //   final wallet =
-  //       ref.read(pWallets).getWallet(widget.walletId) as PaynymInterface;
-  //
-  //   final token = await ref
-  //       .read(paynymAPIProvider)
-  //       .token(myAccount.nonSegwitPaymentCode.code);
-  //   final signature = await wallet.signStringWithNotificationKey(token.value!);
-  //
-  //   final pCodeSegwit = await wallet.getPaymentCode(isSegwit: true);
-  //   final addResult = await ref.read(paynymAPIProvider).add(
-  //         token.value!,
-  //         signature,
-  //         myAccount.nymID,
-  //         pCodeSegwit.toString(),
-  //       );
-  //
-  //   return addResult.value ?? false;
-  // }
+  /// The segwit + taproot code this wallet registers on paynym.rs.
+  late final Future<String> _pCode;
+
+  /// The PayNym paynym.rs generated for [_pCode], shown before claiming.
+  late final Future<CreatedPaynym?> _created;
+
+  @override
+  void initState() {
+    super.initState();
+    final wallet =
+        ref.read(pWallets).getWallet(widget.walletId) as PaynymInterface;
+    _pCode = wallet
+        .getPaymentCode(isSegwit: true, isTaproot: true)
+        .then((code) => code.toString());
+    _created = _pCode.then(
+      (code) async => (await ref.read(paynymAPIProvider).create(code)).value,
+    );
+  }
+
+  void _closeDialogs(bool isDesktop) {
+    if (isDesktop) {
+      Navigator.of(context, rootNavigator: true).pop();
+      Navigator.of(context).pop();
+    } else {
+      Navigator.of(context).popUntil(ModalRoute.withName(WalletView.routeName));
+    }
+  }
+
+  /// Loads the claimed account, registers this wallet's other codes on it and
+  /// opens [PaynymHomeView].
+  Future<void> _openClaimed(PaynymInterface wallet, bool isDesktop) async {
+    final api = ref.read(paynymAPIProvider);
+    final myCodes = await wallet.getMyPaymentCodeStrings();
+    final account = await findPaynymAccount(api, myCodes);
+    if (!mounted) return;
+    _closeDialogs(isDesktop);
+    if (account == null) return;
+
+    unawaited(
+      addMissingPaymentCodes(api, wallet, account, myCodes).catchError(
+        (Object e, StackTrace s) => Logging.instance.w(
+          "addMissingPaymentCodes",
+          error: e,
+          stackTrace: s,
+        ),
+      ),
+    );
+    ref.read(myPaynymAccountStateProvider.state).state = account;
+    await Navigator.of(context)
+        .pushNamed(PaynymHomeView.routeName, arguments: widget.walletId);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -126,25 +162,58 @@ class _PaynymClaimViewState extends ConsumerState<PaynymClaimView> {
           child: Column(
             children: [
               const Spacer(flex: 1),
-              SvgPicture.asset(
-                Assets.svg.unclaimedPaynym,
-                width: MediaQuery.of(context).size.width / 2,
-              ),
-              const SizedBox(height: 20),
-              Text(
-                "You do not have a PayNym yet.\nClaim yours now!",
-                style: isDesktop
-                    ? STextStyles.desktopSubtitleH2(context).copyWith(
-                        color: Theme.of(context)
-                            .extension<StackColors>()!
-                            .textSubtitle1,
-                      )
-                    : STextStyles.baseXS(context).copyWith(
-                        color: Theme.of(context)
-                            .extension<StackColors>()!
-                            .textSubtitle1,
+              FutureBuilder(
+                future: Future.wait([_pCode, _created]),
+                builder: (context, snapshot) {
+                  final code = snapshot.data?[0] as String?;
+                  final created = snapshot.data?[1] as CreatedPaynym?;
+                  final subtitleStyle =
+                      (isDesktop
+                              ? STextStyles.desktopSubtitleH2(context)
+                              : STextStyles.baseXS(context))
+                          .copyWith(
+                            color: Theme.of(context)
+                                .extension<StackColors>()!
+                                .textSubtitle1,
+                          );
+
+                  if (code == null || created?.nymName == null) {
+                    return Column(
+                      children: [
+                        SvgPicture.asset(
+                          Assets.svg.unclaimedPaynym,
+                          width: MediaQuery.of(context).size.width / 2,
+                        ),
+                        const SizedBox(height: 20),
+                        Text(
+                          "You do not have a PayNym yet.\nClaim yours now!",
+                          style: subtitleStyle,
+                          textAlign: TextAlign.center,
+                        ),
+                      ],
+                    );
+                  }
+
+                  return Column(
+                    children: [
+                      PayNymBot(paymentCodeString: code, size: 160),
+                      const SizedBox(height: 16),
+                      Text(
+                        created!.nymName!,
+                        style: isDesktop
+                            ? STextStyles.desktopH3(context)
+                            : STextStyles.pageTitleH1(context),
                       ),
-                textAlign: TextAlign.center,
+                      const SizedBox(height: 12),
+                      Text(
+                        "This PayNym was made for your wallet.\n"
+                        "Claim it to prove it is yours. Claiming is free.",
+                        style: subtitleStyle,
+                        textAlign: TextAlign.center,
+                      ),
+                    ],
+                  );
+                },
               ),
               if (isDesktop) const SizedBox(height: 30),
               if (!isDesktop) const Spacer(flex: 2),
@@ -163,68 +232,21 @@ class _PaynymClaimViewState extends ConsumerState<PaynymClaimView> {
                   final wallet =
                       ref.read(pWallets).getWallet(widget.walletId)
                           as PaynymInterface;
+                  final api = ref.read(paynymAPIProvider);
 
-                  if (shouldCancel) return;
-
-                  // get payment code with taproot + segwit feature bits
-                  final pCode = await wallet.getPaymentCode(
-                    isSegwit: true,
-                    isTaproot: true,
-                  );
-
-                  if (shouldCancel) return;
-
-                  // attempt to create new entry in [PaynymIsApi.baseURL] db
-                  final created = await ref
-                      .read(paynymAPIProvider)
-                      .create(pCode.toString());
+                  final pCode = await _pCode;
+                  final created =
+                      await _created ?? (await api.create(pCode)).value;
 
                   debugPrint("created:$created");
                   if (shouldCancel) return;
 
-                  if (created.value!.claimed) {
-                    // payment code already claimed — load account and navigate
-                    debugPrint("pcode already claimed!!");
-
-                    final account = await ref
-                        .read(paynymAPIProvider)
-                        .nym(pCode.toString());
-
-                    if (shouldCancel) return;
-
-                    if (account.value != null && mounted) {
-                      ref.read(myPaynymAccountStateProvider.state).state =
-                          account.value!;
-                      if (isDesktop) {
-                        Navigator.of(context, rootNavigator: true).pop();
-                        Navigator.of(context).pop();
-                      } else {
-                        Navigator.of(
-                          context,
-                        ).popUntil(ModalRoute.withName(WalletView.routeName));
-                      }
-                      await Navigator.of(context).pushNamed(
-                        PaynymHomeView.routeName,
-                        arguments: widget.walletId,
-                      );
-                    } else if (mounted) {
-                      if (isDesktop) {
-                        Navigator.of(context, rootNavigator: true).pop();
-                        Navigator.of(context).pop();
-                      } else {
-                        Navigator.of(
-                          context,
-                        ).popUntil(ModalRoute.withName(WalletView.routeName));
-                      }
-                    }
+                  if (created?.claimed == true) {
+                    await _openClaimed(wallet, isDesktop);
                     return;
                   }
 
-                  if (shouldCancel) return;
-
-                  final token = await ref
-                      .read(paynymAPIProvider)
-                      .token(pCode.toString());
+                  final token = await api.token(pCode);
 
                   debugPrint("token result: $token");
 
@@ -243,55 +265,23 @@ class _PaynymClaimViewState extends ConsumerState<PaynymClaimView> {
                     token.value!,
                   );
 
-                  debugPrint("signature: $signature");
-
                   if (shouldCancel) return;
 
-                  // claim paynym account
-                  final claim = await ref
-                      .read(paynymAPIProvider)
-                      .claim(token.value!, signature);
+                  final claim = await api.claim(token.value!, signature);
 
                   debugPrint("claim result: $claim");
 
                   if (shouldCancel) return;
 
                   if (claim.statusCode == 200 ||
-                      claim.value?.claimed == pCode.toString() ||
+                      claim.value?.claimed == pCode ||
                       claim.value?.claimed == "true") {
-                    final account = await ref
-                        .read(paynymAPIProvider)
-                        .nym(pCode.toString());
-                    // if (!account.value!.segwit) {
-                    //   for (int i = 0; i < 100; i++) {
-                    //     final result = await _addSegwitCode(account.value!);
-                    //     if (result == true) {
-                    //       break;
-                    //     }
-                    //   }
-                    // }
-
-                    ref.read(myPaynymAccountStateProvider.state).state =
-                        account.value!;
-                    if (mounted) {
-                      if (isDesktop) {
-                        Navigator.of(context, rootNavigator: true).pop();
-                        Navigator.of(context).pop();
-                      } else {
-                        Navigator.of(
-                          context,
-                        ).popUntil(ModalRoute.withName(WalletView.routeName));
-                      }
-                      await Navigator.of(context).pushNamed(
-                        PaynymHomeView.routeName,
-                        arguments: widget.walletId,
-                      );
-                    }
+                    await _openClaimed(wallet, isDesktop);
                   } else if (mounted && !shouldCancel) {
                     debugPrint(
                       "claim failed or mismatch: "
                       "claimed=${claim.value?.claimed}, "
-                      "expected=${pCode.toString()}, "
+                      "expected=$pCode, "
                       "statusCode=${claim.statusCode}, "
                       "message=${claim.message}",
                     );
