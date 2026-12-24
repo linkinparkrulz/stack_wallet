@@ -11,7 +11,13 @@ permissions:
 
 jobs:
   build-macos:
-    runs-on: macos-latest
+    # Apple Silicon runners are often out of capacity, so an Intel runner builds
+    # it as well. Flutter builds for both chips on either one.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, macos-26-intel]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v6
@@ -55,15 +61,17 @@ jobs:
         run: |
           APP="build/macos/Build/Products/Release/Stack PayNym Test.app"
           codesign --verify --deep --strict "$APP" || echo "::warning::codesign verification failed"
-          lipo -archs "$APP/Contents/MacOS/"*
+          ARCHS=$(lipo -archs "$APP/Contents/MacOS/Stack PayNym Test")
+          echo "Built for: $ARCHS"
+          [[ "$ARCHS" == *arm64* ]] || { echo "::error::no arm64 build"; exit 1; }
           mkdir dmg
           ditto "$APP" "dmg/Stack PayNym Test.app"
           ln -s /Applications dmg/Applications
           hdiutil create -volname "Stack PayNym Test" -srcfolder dmg \
-            -format UDZO stack-paynym-test-macos-arm64.dmg
+            -format UDZO stack-paynym-test-macos.dmg
 
       - uses: actions/upload-artifact@v7
         with:
-          name: stack-paynym-test-macos-arm64
-          path: stack-paynym-test-macos-arm64.dmg
+          name: stack-paynym-test-${{ matrix.runner }}
+          path: stack-paynym-test-macos.dmg
           if-no-files-found: error
