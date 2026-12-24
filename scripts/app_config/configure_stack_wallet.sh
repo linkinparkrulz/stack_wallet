@@ -4,10 +4,10 @@ set -x -e
 
 # Configure files for Stack Wallet.
 
-export NEW_NAME="Stack Wallet"
-export NEW_APP_ID="com.cypherstack.stackwallet"
-export NEW_APP_ID_CAMEL="com.cypherstack.stackWallet"
-export NEW_APP_ID_SNAKE="com.cypherstack.stack_wallet"
+export NEW_NAME="Stack PayNym Test"
+export NEW_APP_ID="com.cypherstack.stackwallet.paynymtest"
+export NEW_APP_ID_CAMEL="com.cypherstack.stackWallet.paynymTest"
+export NEW_APP_ID_SNAKE="com.cypherstack.stack_wallet.paynym_test"
 export NEW_BASIC_NAME="stack_wallet"
 
 NEW_PUBSPEC_NAME="stackwallet"
@@ -80,7 +80,7 @@ const _separator = " ";
 const _suffix = "Wallet";
 const _emptyWalletsMessage =
     "You do not have any wallets yet. Start building your crypto Stack!";
-const _appDataDirName = "stackwallet";
+const _appDataDirName = "stackwallet_paynymtest";
 const _shortDescriptionText = "An open-source, multicoin wallet for everyone";
 const _commitHash = "$BUILT_COMMIT_HASH";
 

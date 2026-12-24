@@ -1,0 +1,69 @@
+# Test build of the PayNym branch for Apple Silicon. Not for the upstream PR.
+name: PayNym macOS test build
+
+on:
+  push:
+    branches: [paynym-test-build]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
+      # OpenAlias/DNSSEC builds from source in every app, including -d.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.90.0
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: 'stable'
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.24.13'
+
+      - name: Create empty API key and test wallet stubs
+        run: bash scripts/prebuild.sh
+
+      - name: Configure app
+        run: |
+          cd scripts
+          echo "yes" | ./build_app.sh -v 0.0.1 -b "${{ github.run_number }}" \
+            -p macos -a stack_wallet -d -s
+
+      - name: Get dependencies
+        run: |
+          flutter pub get
+          dart tool/check_native_overrides.dart stack_wallet
+
+      - name: Build
+        run: flutter build macos --release
+
+      # ditto keeps the symlinks and signature that zip -r breaks.
+      - name: Package
+        run: |
+          APP="build/macos/Build/Products/Release/Stack PayNym Test.app"
+          codesign --verify --deep --strict "$APP" || echo "::warning::codesign verification failed"
+          lipo -archs "$APP/Contents/MacOS/"*
+          mkdir dmg
+          ditto "$APP" "dmg/Stack PayNym Test.app"
+          ln -s /Applications dmg/Applications
+          hdiutil create -volname "Stack PayNym Test" -srcfolder dmg \
+            -format UDZO stack-paynym-test-macos-arm64.dmg
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: stack-paynym-test-macos-arm64
+          path: stack-paynym-test-macos-arm64.dmg
+          if-no-files-found: error
