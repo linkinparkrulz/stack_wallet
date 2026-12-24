@@ -4,6 +4,8 @@ name: PayNym macOS test build
 on:
   push:
     branches: [paynym-test-build]
+    # These only change how a finished app is signed and packed.
+    paths-ignore: ['.github/**', 'scripts/macos_test/**']
   workflow_dispatch:
 
 permissions:
@@ -56,19 +58,11 @@ jobs:
       - name: Build
         run: flutter build macos --release
 
-      # ditto keeps the symlinks and signature that zip -r breaks.
-      - name: Package
+      - name: Sign and package
         run: |
-          APP="build/macos/Build/Products/Release/Stack PayNym Test.app"
-          codesign --verify --deep --strict "$APP" || echo "::warning::codesign verification failed"
-          ARCHS=$(lipo -archs "$APP/Contents/MacOS/Stack PayNym Test")
-          echo "Built for: $ARCHS"
-          [[ "$ARCHS" == *arm64* ]] || { echo "::error::no arm64 build"; exit 1; }
-          mkdir dmg
-          ditto "$APP" "dmg/Stack PayNym Test.app"
-          ln -s /Applications dmg/Applications
-          hdiutil create -volname "Stack PayNym Test" -srcfolder dmg \
-            -format UDZO stack-paynym-test-macos.dmg
+          scripts/macos_test/sign_and_package.sh \
+            "build/macos/Build/Products/Release/Stack PayNym Test.app" \
+            stack-paynym-test-macos.dmg
 
       - uses: actions/upload-artifact@v7
         with:

@@ -1,0 +1,44 @@
+# Signs and packs an app that "PayNym macOS test build" already built, without
+# building it again. Not for the upstream PR.
+name: PayNym macOS re-sign
+
+on:
+  push:
+    branches: [paynym-test-build]
+    paths: ['scripts/macos_test/**', '.github/workflows/paynym-test-resign.yaml']
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  BUILD_RUN: '51678877814'
+  BUILD_ARTIFACT: stack-paynym-test-macos-26-intel
+
+jobs:
+  resign-macos:
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Fetch the built app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$BUILD_RUN" -n "$BUILD_ARTIFACT" -D in
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" in/*.dmg
+          mkdir out
+          ditto "$RUNNER_TEMP/dmg/Stack PayNym Test.app" "out/Stack PayNym Test.app"
+          hdiutil detach "$RUNNER_TEMP/dmg"
+
+      - name: Sign and package
+        run: |
+          scripts/macos_test/sign_and_package.sh \
+            "out/Stack PayNym Test.app" stack-paynym-test-macos.dmg
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: stack-paynym-test-macos-signed
+          path: stack-paynym-test-macos.dmg
+          if-no-files-found: error
