@@ -145,6 +145,13 @@ String? notificationAddressOf(
       ).notificationAddressP2PKH()
     : null;
 
+/// Whether [message] could be an Auth47 challenge or a paynym.rs login token.
+/// The notification key signs those too, so someone who asks for a signature
+/// of one could log in with it. A token is a single word.
+bool couldBeLogin(String message) =>
+    message.toLowerCase().contains("auth47:") ||
+    !message.trim().contains(RegExp(r"\s"));
+
 /// A contact for a payment code that has no PayNym.
 PaynymAccountLite unnamedContact(String code) =>
     _lite(code, kUnnamedPaymentCode, code);
