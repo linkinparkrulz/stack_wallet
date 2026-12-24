@@ -60,6 +60,23 @@ void main() {
     });
   });
 
+  group('couldBeLogin', () {
+    test('is true for an Auth47 challenge, even inside other text', () {
+      expect(couldBeLogin("auth47://nonce?r=example.com"), isTrue);
+      expect(couldBeLogin("please sign\nAUTH47://nonce?r=example.com"), isTrue);
+    });
+
+    test('is true for a single word, which could be a paynym.rs token', () {
+      expect(couldBeLogin("IlBNOFRKVEVMVU4zcTJ0YmV5SGFwcCI.X9"), isTrue);
+      expect(couldBeLogin(" token\n"), isTrue);
+    });
+
+    test('is false for an ordinary message', () {
+      expect(couldBeLogin("Hello from +alice"), isFalse);
+      expect(couldBeLogin("Hello\nworld"), isFalse);
+    });
+  });
+
   group('a message signed with a payment code', () {
     setUpAll(() => coinlib.loadCoinlib());
 

@@ -15,6 +15,7 @@ import 'package:tuple/tuple.dart';
 
 import '../../../exceptions/wallet/insufficient_balance_exception.dart';
 import '../../../exceptions/wallet/paynym_send_exception.dart';
+import '../../../exceptions/wallet/paynym_sign_exception.dart';
 import '../../../models/input.dart';
 import '../../../models/isar/models/blockchain_data/v2/input_v2.dart';
 import '../../../models/isar/models/blockchain_data/v2/output_v2.dart';
@@ -445,6 +446,22 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
     );
 
     return base64Encode(signed.signature.compact);
+  }
+
+  /// Refuses to sign what could be a login with the notification key.
+  @override
+  Future<String> signMessage(String message, {required Address address}) async {
+    final notificationPath = _notificationDerivationPath(
+      testnet: info.coin.network.isTestNet,
+    );
+    if (address.derivationPath?.value == notificationPath &&
+        couldBeLogin(message)) {
+      throw PaynymSignException(
+        "This could be a login code. Signing it could let someone else log in "
+        "as your PayNym. To sign a message, write more than one word.",
+      );
+    }
+    return super.signMessage(message, address: address);
   }
 
   /// Also verifies a message signed with a payment code, against the code's
