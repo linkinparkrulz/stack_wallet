@@ -182,7 +182,9 @@ class _PaynymClaimViewState extends ConsumerState<PaynymClaimView> {
                       children: [
                         SvgPicture.asset(
                           Assets.svg.unclaimedPaynym,
-                          width: MediaQuery.of(context).size.width / 2,
+                          width: isDesktop
+                              ? 328
+                              : MediaQuery.of(context).size.width / 2,
                         ),
                         const SizedBox(height: 20),
                         Text(
