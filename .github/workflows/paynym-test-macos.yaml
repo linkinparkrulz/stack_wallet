@@ -13,13 +13,9 @@ permissions:
 
 jobs:
   build-macos:
-    # Apple Silicon runners are often out of capacity, so an Intel runner builds
-    # it as well. Flutter builds for both chips on either one.
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [macos-latest, macos-26-intel]
-    runs-on: ${{ matrix.runner }}
+    # Apple Silicon runners are often out of capacity. Flutter builds the same
+    # Apple Silicon app on an Intel one.
+    runs-on: macos-26-intel
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v6
@@ -47,7 +43,7 @@ jobs:
       - name: Configure app
         run: |
           cd scripts
-          echo "yes" | ./build_app.sh -v 0.0.1 -b "${{ github.run_number }}" \
+          echo "yes" | ./build_app.sh -v 0.0.2 -b "${{ github.run_number }}" \
             -p macos -a stack_wallet -d -s
 
       - name: Get dependencies
@@ -66,6 +62,6 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: stack-paynym-test-${{ matrix.runner }}
+          name: stack-paynym-test-macos
           path: stack-paynym-test-macos.dmg
           if-no-files-found: error
