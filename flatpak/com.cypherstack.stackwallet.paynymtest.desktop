@@ -1,8 +1,8 @@
 [Desktop Entry]
-Name=Stack Wallet
+Name=Stack PayNym Test
 Comment=Open-source non-custodial cryptocurrency wallet
 Exec=stack_wallet
-Icon=com.cypherstack.stackwallet
-StartupWMClass=com.cypherstack.stackwallet
+Icon=com.cypherstack.stackwallet.paynymtest
+StartupWMClass=com.cypherstack.stackwallet.paynymtest
 Type=Application
 Categories=Office;Finance;

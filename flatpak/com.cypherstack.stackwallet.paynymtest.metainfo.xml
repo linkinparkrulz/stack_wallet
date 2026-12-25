@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>com.cypherstack.stackwallet</id>
+  <id>com.cypherstack.stackwallet.paynymtest</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-only</project_license>
-  <name>Stack Wallet</name>
+  <name>Stack PayNym Test</name>
   <summary>Open-source non-custodial cryptocurrency wallet</summary>
   <description>
     <p>
@@ -13,6 +13,6 @@
   </description>
   <url type="homepage">https://stackwallet.com</url>
   <url type="bugtracker">https://github.com/cypherstack/stack_wallet/issues</url>
-  <launchable type="desktop-id">com.cypherstack.stackwallet.desktop</launchable>
+  <launchable type="desktop-id">com.cypherstack.stackwallet.paynymtest.desktop</launchable>
   <content_rating type="oars-1.1"/>
 </component>
