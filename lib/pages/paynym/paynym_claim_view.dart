@@ -15,6 +15,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../models/paynym/created_paynym.dart';
+import '../../models/paynym/paynym_account.dart';
 import '../../providers/global/paynym_api_provider.dart';
 import '../../providers/global/wallets_provider.dart';
 import '../../providers/wallet/my_paynym_account_state_provider.dart';
@@ -30,6 +31,7 @@ import '../../widgets/custom_buttons/app_bar_icon_button.dart';
 import '../../widgets/desktop/desktop_app_bar.dart';
 import '../../widgets/desktop/desktop_scaffold.dart';
 import '../../widgets/desktop/primary_button.dart';
+import '../../widgets/stack_dialog.dart';
 import '../wallet_view/wallet_view.dart';
 import 'dialogs/claiming_paynym_dialog.dart';
 import 'paynym_home_view.dart';
@@ -75,16 +77,72 @@ class _PaynymClaimViewState extends ConsumerState<PaynymClaimView> {
     }
   }
 
-  /// Loads the claimed account, registers this wallet's other codes on it and
-  /// opens [PaynymHomeView].
-  Future<void> _openClaimed(PaynymInterface wallet, bool isDesktop) async {
+  /// Claims this wallet's PayNym on paynym.rs and opens it, or shows an error
+  /// so the user can try again.
+  Future<void> _claim() async {
+    final isDesktop = Util.isDesktop;
+    final wallet =
+        ref.read(pWallets).getWallet(widget.walletId) as PaynymInterface;
     final api = ref.read(paynymAPIProvider);
-    final myCodes = await wallet.getMyPaymentCodeStrings();
-    final account = await findPaynymAccount(api, myCodes);
-    if (!mounted) return;
-    _closeDialogs(isDesktop);
-    if (account == null) return;
 
+    bool cancelled = false;
+    unawaited(
+      showDialog<bool?>(
+        context: context,
+        barrierDismissible: false,
+        builder: (context) => const ClaimingPaynymDialog(),
+      ).then((value) => cancelled = value == true),
+    );
+
+    final List<String> myCodes;
+    final PaynymAccount account;
+    try {
+      final pCode = await _pCode;
+      // Ask again instead of using [_created], which may have failed.
+      final created = (await api.create(pCode)).value;
+      if (cancelled || !mounted) return;
+
+      if (created?.claimed != true) {
+        final token = await api.token(pCode);
+        if (cancelled || !mounted) return;
+        if (token.value == null) throw Exception("No token: $token");
+
+        final signature = await wallet.signStringWithNotificationKey(
+          token.value!,
+        );
+        if (cancelled || !mounted) return;
+
+        final claim = await api.claim(token.value!, signature);
+        if (cancelled || !mounted) return;
+        if (claim.statusCode != 200 &&
+            claim.value?.claimed != pCode &&
+            claim.value?.claimed != "true") {
+          throw Exception("Claim failed: $claim");
+        }
+      }
+
+      myCodes = await wallet.getMyPaymentCodeStrings();
+      final found = await findPaynymAccount(api, myCodes);
+      if (cancelled || !mounted) return;
+      if (found == null) throw Exception("Claimed PayNym not found");
+      account = found;
+    } catch (e, s) {
+      Logging.instance.w("Claiming PayNym", error: e, stackTrace: s);
+      if (cancelled || !mounted) return;
+      Navigator.of(context, rootNavigator: true).pop();
+      await showDialog<void>(
+        context: context,
+        builder: (context) => StackOkDialog(
+          title: "Could not claim your PayNym",
+          message: "Check your connection and try again.",
+          desktopPopRootNavigator: isDesktop,
+          maxWidth: isDesktop ? 400 : null,
+        ),
+      );
+      return;
+    }
+
+    _closeDialogs(isDesktop);
     unawaited(
       addMissingPaymentCodes(api, wallet, account, myCodes).catchError(
         (Object e, StackTrace s) => Logging.instance.w(
@@ -219,78 +277,7 @@ class _PaynymClaimViewState extends ConsumerState<PaynymClaimView> {
               ),
               if (isDesktop) const SizedBox(height: 30),
               if (!isDesktop) const Spacer(flex: 2),
-              PrimaryButton(
-                label: "Claim",
-                onPressed: () async {
-                  bool shouldCancel = false;
-                  unawaited(
-                    showDialog<bool?>(
-                      context: context,
-                      barrierDismissible: false,
-                      builder: (context) => const ClaimingPaynymDialog(),
-                    ).then((value) => shouldCancel = value == true),
-                  );
-
-                  final wallet =
-                      ref.read(pWallets).getWallet(widget.walletId)
-                          as PaynymInterface;
-                  final api = ref.read(paynymAPIProvider);
-
-                  final pCode = await _pCode;
-                  final created =
-                      await _created ?? (await api.create(pCode)).value;
-
-                  debugPrint("created:$created");
-                  if (shouldCancel) return;
-
-                  if (created?.claimed == true) {
-                    await _openClaimed(wallet, isDesktop);
-                    return;
-                  }
-
-                  final token = await api.token(pCode);
-
-                  debugPrint("token result: $token");
-
-                  if (shouldCancel) return;
-
-                  if (token.value == null) {
-                    debugPrint("token fetch failed: ${token.message}");
-                    if (mounted) {
-                      Navigator.of(context, rootNavigator: isDesktop).pop();
-                    }
-                    return;
-                  }
-
-                  // sign token with notification private key
-                  final signature = await wallet.signStringWithNotificationKey(
-                    token.value!,
-                  );
-
-                  if (shouldCancel) return;
-
-                  final claim = await api.claim(token.value!, signature);
-
-                  debugPrint("claim result: $claim");
-
-                  if (shouldCancel) return;
-
-                  if (claim.statusCode == 200 ||
-                      claim.value?.claimed == pCode ||
-                      claim.value?.claimed == "true") {
-                    await _openClaimed(wallet, isDesktop);
-                  } else if (mounted && !shouldCancel) {
-                    debugPrint(
-                      "claim failed or mismatch: "
-                      "claimed=${claim.value?.claimed}, "
-                      "expected=$pCode, "
-                      "statusCode=${claim.statusCode}, "
-                      "message=${claim.message}",
-                    );
-                    Navigator.of(context, rootNavigator: isDesktop).pop();
-                  }
-                },
-              ),
+              PrimaryButton(label: "Claim", onPressed: _claim),
               if (isDesktop) const Spacer(flex: 2),
             ],
           ),
