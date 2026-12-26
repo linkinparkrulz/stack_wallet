@@ -28,6 +28,7 @@ import '../../../utilities/enums/derive_path_type_enum.dart';
 import '../../../utilities/extensions/extensions.dart';
 import '../../../utilities/logger.dart';
 import '../../../utilities/my_paynym.dart';
+import '../../../utilities/paynym_is_api.dart';
 import '../../crypto_currency/crypto_currency.dart';
 import '../../crypto_currency/interfaces/paynym_currency_interface.dart';
 import '../../models/tx_data.dart';
@@ -36,6 +37,24 @@ import '../supporting/owned_input_signatures.dart';
 import 'electrumx_interface.dart';
 
 const String kPCodeKeyPrefix = "pCode_key_";
+
+/// Why the output that pays this wallet's notification address is frozen.
+const String kPaynymNotificationBlockedReason =
+    "Incoming paynym notification transaction.";
+
+/// How many unused addresses to watch per contact and address type. A sender
+/// moves on to the next address when a payment is made, even if it never
+/// confirms, so watching only the next one would miss later payments.
+const int kPaynymReceiveLookahead = 5;
+
+/// Every address type a payment to one of this wallet's payment codes can use.
+/// The sender picks it from the features of our code, not of their own, and
+/// we share v1, segwit and taproot codes.
+const _receiveTypes = [
+  DerivePathType.bip44,
+  DerivePathType.bip84,
+  DerivePathType.bip86,
+];
 
 String _basePaynymDerivePath({required bool testnet}) =>
     "m/47'/${testnet ? "1" : "0"}'/0'";
@@ -86,13 +105,12 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
     wif: cryptoCurrency.networkParams.wifPrefix,
   );
 
-  Future<bip32.BIP32> getBip47BaseNode() async {
-    final root = await _getRootNode();
-    final node = root.derivePath(
-      _basePaynymDerivePath(testnet: info.coin.network.isTestNet),
-    );
-    return node;
-  }
+  Future<bip32.BIP32> getBip47BaseNode() async =>
+      _cachedBaseNode ??= (await _getRootNode()).derivePath(
+        _basePaynymDerivePath(testnet: info.coin.network.isTestNet),
+      );
+
+  bip32.BIP32? _cachedBaseNode;
 
   Future<Uint8List> getPrivateKeyForPaynymReceivingAddress({
     required String paymentCodeString,
@@ -113,65 +131,6 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
     final pair = paymentAddress.getReceiveAddressKeyPair();
 
     return pair.privateKey!;
-  }
-
-  Future<Address> currentReceivingPaynymAddress({
-    required PaymentCode sender,
-    required DerivePathType derivePathType,
-  }) async {
-    final keys = await lookupKey(sender.toString());
-
-    final AddressType filterType;
-    switch (derivePathType) {
-      case DerivePathType.bip86:
-        filterType = AddressType.p2tr;
-        break;
-      case DerivePathType.bip84:
-        filterType = AddressType.p2wpkh;
-        break;
-      case DerivePathType.bip44:
-      default:
-        filterType = AddressType.p2pkh;
-        break;
-    }
-
-    final address = await mainDB
-        .getAddresses(walletId)
-        .filter()
-        .subTypeEqualTo(AddressSubType.paynymReceive)
-        .and()
-        .typeEqualTo(filterType)
-        .and()
-        .anyOf<String, Address>(keys, (q, String e) => q.otherDataEqualTo(e))
-        .sortByDerivationIndexDesc()
-        .findFirst();
-
-    if (address == null) {
-      final generatedAddress = await _generatePaynymReceivingAddress(
-        sender: sender,
-        index: 0,
-        derivePathType: derivePathType,
-      );
-
-      final existing = await mainDB
-          .getAddresses(walletId)
-          .filter()
-          .valueEqualTo(generatedAddress.value)
-          .findFirst();
-
-      if (existing == null) {
-        await mainDB.putAddress(generatedAddress);
-      } else {
-        await mainDB.updateAddress(existing, generatedAddress);
-      }
-
-      return currentReceivingPaynymAddress(
-        derivePathType: derivePathType,
-        sender: sender,
-      );
-    } else {
-      return address;
-    }
   }
 
   /// Convert a compressed public key to a P2TR (taproot) address string.
@@ -222,10 +181,7 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
     required int index,
     required DerivePathType derivePathType,
   }) async {
-    final root = await _getRootNode();
-    final node = root.derivePath(
-      _basePaynymDerivePath(testnet: info.coin.network.isTestNet),
-    );
+    final node = await getBip47BaseNode();
 
     final paymentAddress = PaymentAddress(
       bip32Node: node.derive(index),
@@ -297,73 +253,119 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
     return address;
   }
 
-  Future<void> checkCurrentPaynymReceivingAddressForTransactions({
-    required PaymentCode sender,
-    required DerivePathType derivePathType,
-  }) async {
-    final address = await currentReceivingPaynymAddress(
-      sender: sender,
-      derivePathType: derivePathType,
-    );
+  /// Saves the next [kPaynymReceiveLookahead] unused addresses of every
+  /// contact, so that a sync finds what they pay us. Only reads what is
+  /// already stored. Returns true if any address was added, in which case the
+  /// history and coins need to be fetched again.
+  Future<bool> watchPaynymReceivingAddresses() async {
+    final contacts = <String, PaymentCode>{};
+    for (final code in await getAllPaymentCodesFromNotificationTransactions()) {
+      // One contact can have a v1, a segwit and a taproot code. They have the
+      // same key, so also the same addresses.
+      contacts.putIfAbsent(_contactId(code), () => code);
+    }
+    if (contacts.isEmpty) return false;
 
-    final txCount = await fetchTxCount(
-      addressScriptHash: cryptoCurrency.addressToScriptHash(
-        address: address.value,
-      ),
-    );
-    if (txCount > 0) {
-      // generate next address and add to db
-      final nextAddress = await _generatePaynymReceivingAddress(
-        sender: sender,
-        index: address.derivationIndex + 1,
-        derivePathType: derivePathType,
+    final usedAddresses = {
+      for (final tx
+          in await mainDB.isar.transactionV2s
+              .where()
+              .walletIdEqualTo(walletId)
+              .findAll())
+        for (final output in tx.outputs) ...output.addresses,
+    };
+
+    final lastSaved = <(String, AddressType), int>{};
+    final lastUsed = <(String, AddressType), int>{};
+    final saved = await mainDB
+        .getAddresses(walletId)
+        .filter()
+        .subTypeEqualTo(AddressSubType.paynymReceive)
+        .findAll();
+    for (final address in saved) {
+      final code = await paymentCodeStringByKey(address.otherData!);
+      if (code == null) continue;
+      final id = _contactIds[code] ??= _contactId(
+        PaymentCode.fromPaymentCode(code, networkType: networkType),
       );
-
-      final existing = await mainDB
-          .getAddresses(walletId)
-          .filter()
-          .valueEqualTo(nextAddress.value)
-          .findFirst();
-
-      if (existing == null) {
-        await mainDB.putAddress(nextAddress);
-      } else {
-        await mainDB.updateAddress(existing, nextAddress);
+      final chain = (id, address.type);
+      final index = address.derivationIndex;
+      lastSaved[chain] = max(lastSaved[chain] ?? -1, index);
+      if (usedAddresses.contains(address.value)) {
+        lastUsed[chain] = max(lastUsed[chain] ?? -1, index);
       }
-      // keep checking until address with no tx history is set as current
-      await checkCurrentPaynymReceivingAddressForTransactions(
-        sender: sender,
-        derivePathType: derivePathType,
+    }
+
+    final List<Address> added = [];
+    for (final MapEntry(key: id, value: code) in contacts.entries) {
+      for (final type in _receiveTypes) {
+        final chain = (id, type.getAddressType());
+        final last = (lastUsed[chain] ?? -1) + kPaynymReceiveLookahead;
+        for (int i = (lastSaved[chain] ?? -1) + 1; i <= last; i++) {
+          added.add(
+            await _generatePaynymReceivingAddress(
+              sender: code,
+              index: i,
+              derivePathType: type,
+            ),
+          );
+        }
+      }
+    }
+
+    await mainDB.updateOrPutAddresses(added);
+    return added.isNotEmpty;
+  }
+
+  /// The same for every payment code of one contact.
+  String _contactId(PaymentCode code) =>
+      _contactIds[code.toString()] ??= code.notificationAddressP2PKH();
+
+  final Map<String, String> _contactIds = {};
+
+  @visibleForTesting
+  PaynymIsApi paynymIsApi = PaynymIsApi();
+
+  @visibleForTesting
+  Duration paynymContactsTimeout = const Duration(seconds: 20);
+
+  /// The payment codes that follow, or are followed by, this wallet's PayNym.
+  /// Empty if paynym.rs does not answer in time. Never throws: PayNyms work
+  /// without paynym.rs, and so must the wallet.
+  Future<Set<String>> fetchPaynymContactCodes() async {
+    try {
+      final account = await findPaynymAccount(
+        paynymIsApi,
+        await getMyPaymentCodeStrings(),
+      ).timeout(paynymContactsTimeout);
+      return {
+        for (final contact in [...?account?.followers, ...?account?.following])
+          if (isPaymentCode(contact.code, networkType)) contact.code,
+      };
+    } catch (e, s) {
+      Logging.instance.w(
+        "Could not get PayNym contacts from ${PaynymIsApi.baseURL}",
+        error: e,
+        stackTrace: s,
       );
+      return {};
     }
   }
 
-  Future<void> checkAllCurrentReceivingPaynymAddressesForTransactions() async {
-    final codes = await getAllPaymentCodesFromNotificationTransactions();
-    final List<Future<void>> futures = [];
-    for (final code in codes) {
-      futures.add(
-        checkCurrentPaynymReceivingAddressForTransactions(
-          sender: code,
-          derivePathType: DerivePathType.bip84,
-        ),
-      );
-      futures.add(
-        checkCurrentPaynymReceivingAddressForTransactions(
-          sender: code,
-          derivePathType: DerivePathType.bip44,
-        ),
-      );
-      if (code.isTaprootEnabled()) {
-        futures.add(
-          checkCurrentPaynymReceivingAddressForTransactions(
-            sender: code,
-            derivePathType: DerivePathType.bip86,
-          ),
-        );
-      }
+  /// The PayNym part of a refresh, after history and coins were fetched.
+  /// [contactCodes] are used to recognise notification transactions that this
+  /// seed sent from another device.
+  Future<void> refreshPaynymPayments(Set<String> contactCodes) async {
+    if (contactCodes.isNotEmpty) {
+      await checkForNotificationTransactionsTo(contactCodes);
     }
-    await Future.wait(futures);
+
+    // Payments can use up the watched addresses and reveal more payments. The
+    // limit only spreads a very long history over several refreshes.
+    for (int i = 0; i < 20 && await watchPaynymReceivingAddresses(); i++) {
+      await Future.wait([updateTransactions(), updateUTXOs()]);
+      await updateBalance();
+    }
   }
 
   // generate bip32 payment code root
@@ -448,6 +450,22 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
     return base64Encode(signed.signature.compact);
   }
 
+  /// A PayNym receiving address is derived with the key of its sender, so its
+  /// own key is not the one at its derivation path.
+  @override
+  Future<coinlib.ECPrivateKey> getPrivateKey(Address address) async {
+    if (address.subType != AddressSubType.paynymReceive) {
+      return super.getPrivateKey(address);
+    }
+    final code = await paymentCodeStringByKey(address.otherData!);
+    return coinlib.ECPrivateKey(
+      await getPrivateKeyForPaynymReceivingAddress(
+        paymentCodeString: code!,
+        index: address.derivationIndex,
+      ),
+    );
+  }
+
   /// Refuses to sign what could be a login with the notification key.
   @override
   Future<String> signMessage(String message, {required Address address}) async {
@@ -476,6 +494,19 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
     address: notificationAddressOf(address.trim(), networkType) ?? address,
     signature: signature,
   );
+
+  /// The payment code behind [notificationAddress], if it is this wallet's own
+  /// or that of a contact. Null for any other address.
+  Future<String?> findPaymentCodeOf(String notificationAddress) async {
+    final codes = [
+      await getPaymentCode(isSegwit: false),
+      ...await getAllPaymentCodesFromNotificationTransactions(),
+    ];
+    return codes
+        .where((e) => _contactId(e) == notificationAddress)
+        .firstOrNull
+        ?.toString();
+  }
 
   Future<TxData> preparePaymentCodeSend({
     required TxData txData,
@@ -1356,6 +1387,9 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
     ];
   }
 
+  /// Payment codes by the txid of the notification they were un-blinded from.
+  final Map<String, List<PaymentCode?>> _unBlindedCodes = {};
+
   /// The payment codes this wallet sent a notification transaction to, and
   /// the codes that sent one to this wallet. A sent code is read back from
   /// storage; a received one is un-blinded from the transaction, so it can be
@@ -1371,6 +1405,12 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
 
     final List<PaymentCode> sent = [];
     final List<PaymentCode> received = [];
+
+    void addReceived(PaymentCode? code) {
+      if (code != null && received.every((e) => "$e" != "$code")) {
+        received.add(code);
+      }
+    }
 
     for (final tx in txns) {
       // tx is sent so we can check the address's otherData for the code String
@@ -1406,25 +1446,11 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
         }
       } else {
         // otherwise we need to un blind the code
-        final unBlinded = await unBlindedPaymentCodeFromTransaction(
-          transaction: tx,
-        );
-        if (unBlinded != null &&
-            received
-                .where((e) => e.toString() == unBlinded.toString())
-                .isEmpty) {
-          received.add(unBlinded);
-        }
-
-        final unBlindedBad = await unBlindedPaymentCodeFromTransactionBad(
-          transaction: tx,
-        );
-        if (unBlindedBad != null &&
-            received
-                .where((e) => e.toString() == unBlindedBad.toString())
-                .isEmpty) {
-          received.add(unBlindedBad);
-        }
+        final codes = _unBlindedCodes[tx.txid] ??= [
+          await unBlindedPaymentCodeFromTransaction(transaction: tx),
+          await unBlindedPaymentCodeFromTransactionBad(transaction: tx),
+        ];
+        codes.forEach(addReceived);
       }
     }
 
@@ -1512,20 +1538,20 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
     codes.addAll(extraCodes);
 
     final List<Future<void>> futures = [];
+    final Set<String> contacts = {};
     for (final code in codes) {
-      final types = <DerivePathType>[DerivePathType.bip44];
-      if (code.isSegWitEnabled()) {
-        types.add(DerivePathType.bip84);
-      }
-      if (code.isTaprootEnabled()) {
-        types.add(DerivePathType.bip86);
-      }
       futures.add(
         _restoreHistoryWith(
           other: code,
           maxUnusedAddressGap: maxUnusedAddressGap,
           maxNumberOfIndexesToCheck: maxNumberOfIndexesToCheck,
-          derivePathTypes: types,
+          // Other codes of the same contact have the same addresses.
+          receiveTypes: contacts.add(_contactId(code)) ? _receiveTypes : [],
+          sendTypes: [
+            DerivePathType.bip44,
+            if (code.isSegWitEnabled()) DerivePathType.bip84,
+            if (code.isTaprootEnabled()) DerivePathType.bip86,
+          ],
         ),
       );
     }
@@ -1535,7 +1561,8 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
 
   Future<void> _restoreHistoryWith({
     required PaymentCode other,
-    required List<DerivePathType> derivePathTypes,
+    required List<DerivePathType> receiveTypes,
+    required List<DerivePathType> sendTypes,
     required int maxUnusedAddressGap,
     required int maxNumberOfIndexesToCheck,
   }) async {
@@ -1545,7 +1572,7 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
     final mySendBip32Node = await deriveNotificationBip32Node();
     final List<Address> addresses = [];
 
-    for (final derivePathType in derivePathTypes) {
+    for (final derivePathType in receiveTypes) {
       int receivingGap = 0;
       for (
         int i = 0;
@@ -1569,7 +1596,9 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
           receivingGap++;
         }
       }
+    }
 
+    for (final derivePathType in sendTypes) {
       int outgoingGap = 0;
       for (
         int i = 0;
@@ -1674,31 +1703,52 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
     }
   }
 
-  /// look up a key that corresponds to a payment code string
-  Future<List<String>> lookupKey(String paymentCodeString) async {
+  /// The stored payment codes by storage key. Read once and kept, since secure
+  /// storage is slow on phones and has to be read one key at a time.
+  Future<Map<String, String>>? _storedCodes;
+
+  Future<Map<String, String>> _loadStoredCodes() async {
     final keys = (await secureStorageInterface.keys).where(
       (e) => e.startsWith(kPCodeKeyPrefix),
     );
-    final List<String> result = [];
+    final Map<String, String> codes = {};
     for (final key in keys) {
-      final value = await secureStorageInterface.read(key: key);
-      if (value == paymentCodeString) {
-        result.add(key);
-      }
+      final code = await secureStorageInterface.read(key: key);
+      if (code != null) codes[key] = code;
     }
-    return result;
+    return codes;
   }
+
+  Future<Map<String, String>> _getStoredCodes() async {
+    final codes = _storedCodes ??= _loadStoredCodes();
+    try {
+      return await codes;
+    } catch (_) {
+      if (identical(_storedCodes, codes)) _storedCodes = null;
+      rethrow;
+    }
+  }
+
+  /// look up the keys that correspond to a payment code string
+  Future<List<String>> lookupKey(String paymentCodeString) async => [
+    for (final MapEntry(:key, :value) in (await _getStoredCodes()).entries)
+      if (value == paymentCodeString) key,
+  ];
 
   /// fetch a payment code string
-  Future<String?> paymentCodeStringByKey(String key) async {
-    final value = await secureStorageInterface.read(key: key);
-    return value;
-  }
+  Future<String?> paymentCodeStringByKey(String key) async =>
+      (await _getStoredCodes())[key] ??
+      await secureStorageInterface.read(key: key);
 
-  /// store payment code string and return the generated key used
+  /// store payment code string and return the key it is stored under. A code
+  /// that is stored already keeps its key.
   Future<String> storeCode(String paymentCodeString) async {
+    final stored = await lookupKey(paymentCodeString);
+    if (stored.isNotEmpty) return stored.first;
+
     final key = _generateKey();
     await secureStorageInterface.write(key: key, value: paymentCodeString);
+    (await _getStoredCodes())[key] = paymentCodeString;
     return key;
   }
 
@@ -2050,7 +2100,7 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
             final myNotificationAddress = await getMyNotificationAddress();
             if (utxoOwnerAddress == myNotificationAddress.value) {
               blocked = true;
-              blockedReason = "Incoming paynym notification transaction.";
+              blockedReason = kPaynymNotificationBlockedReason;
             } else {
               blockedReason =
                   "Paynym notification change output. Incautious "
@@ -2071,6 +2121,15 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
       utxoLabel: utxoLabel,
     );
   }
+
+  /// The dust that a contact pays to connect is not a payment. Counting it
+  /// would show a balance that never appears in the history. It is counted if
+  /// the user unfreezes it.
+  @override
+  bool ignoreUtxoInBalance(UTXO utxo) =>
+      (utxo.isBlocked &&
+          utxo.blockedReason == kPaynymNotificationBlockedReason) ||
+      super.ignoreUtxoInBalance(utxo);
 
   @override
   FilterOperation? get transactionFilterOperation => FilterGroup.not(

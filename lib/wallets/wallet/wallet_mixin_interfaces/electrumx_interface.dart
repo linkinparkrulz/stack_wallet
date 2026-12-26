@@ -23,8 +23,6 @@ import '../../../utilities/enums/derive_path_type_enum.dart';
 import '../../../utilities/enums/fee_rate_type_enum.dart';
 import '../../../utilities/extensions/extensions.dart';
 import '../../../utilities/logger.dart';
-import '../../../utilities/my_paynym.dart';
-import '../../../utilities/paynym_is_api.dart';
 import '../../../utilities/tor_plain_net_option_enum.dart';
 import '../../crypto_currency/coins/firo.dart';
 import '../../crypto_currency/interfaces/electrumx_currency_interface.dart';
@@ -2092,19 +2090,8 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
           );
 
           try {
-            final Set<String> codesToCheck = {};
-            final nym = await findPaynymAccount(
-              PaynymIsApi(),
-              await (this as PaynymInterface).getMyPaymentCodeStrings(),
-            );
-            if (nym != null) {
-              for (final follower in nym.followers) {
-                codesToCheck.add(follower.code);
-              }
-              for (final following in nym.following) {
-                codesToCheck.add(following.code);
-              }
-            }
+            final codesToCheck = await (this as PaynymInterface)
+                .fetchPaynymContactCodes();
 
             // restore paynym transactions
             await (this as PaynymInterface).restoreAllHistory(
@@ -2114,7 +2101,7 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
             );
           } catch (e, s) {
             Logging.instance.e(
-              "Failed to check ${PaynymIsApi.baseURL} followers/following for history during "
+              "Failed to check payment codes for history during "
               "bitcoin wallet ($walletId ${info.name}) "
               "_recoverWalletFromBIP32SeedPhrase",
               error: e,
@@ -2449,11 +2436,8 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
       throw Exception("Cannot sign a message in a view only wallet");
     }
 
-    final root = await getRootHDNode();
-    final keyPair = root.derivePath(address.derivationPath!.value);
-
     final signed = coinlib.MessageSignature.sign(
-      key: keyPair.privateKey,
+      key: await getPrivateKey(address),
       message: message,
       prefix: _cleanEncodedPrefixLength(
         cryptoCurrency.networkParams.messagePrefix,
