@@ -15,6 +15,10 @@ import 'package:isar_community/isar.dart';
 
 part 'utxo.g.dart';
 
+/// Why the output that pays a wallet's PayNym notification address is frozen.
+const String kPaynymNotificationBlockedReason =
+    "Incoming paynym notification transaction.";
+
 @Collection(accessor: "utxos", inheritance: false)
 class UTXO {
   UTXO({
@@ -99,6 +103,12 @@ class UTXO {
   /// [blockedReason].
   @ignore
   bool get userUnfroze => !isBlocked && blockedReason != null;
+
+  /// Whether this is the dust someone paid to connect to this wallet's PayNym,
+  /// which is not a payment, and the user has not unfrozen it.
+  @ignore
+  bool get isFrozenPaynymNotification =>
+      isBlocked && blockedReason == kPaynymNotificationBlockedReason;
 
   // fuzzy
   bool _isMonero() {

@@ -53,7 +53,15 @@ extension MainDBQueries on MainDB {
         case CCFilter.available:
           return qq.and().isBlockedEqualTo(false);
         case CCFilter.all:
-          return qq;
+          // Someone connecting to the wallet's PayNym is not a payment, so
+          // only show its dust when looking for it.
+          if (searchTerm.isNotEmpty) return qq;
+          return qq.and().not().group(
+            (q) => q
+                .isBlockedEqualTo(true)
+                .and()
+                .blockedReasonEqualTo(kPaynymNotificationBlockedReason),
+          );
       }
     });
 
@@ -121,7 +129,15 @@ extension MainDBQueries on MainDB {
         case CCFilter.available:
           return qq.and().isBlockedEqualTo(false);
         case CCFilter.all:
-          return qq;
+          // Someone connecting to the wallet's PayNym is not a payment, so
+          // only show its dust when looking for it.
+          if (searchTerm.isNotEmpty) return qq;
+          return qq.and().not().group(
+            (q) => q
+                .isBlockedEqualTo(true)
+                .and()
+                .blockedReasonEqualTo(kPaynymNotificationBlockedReason),
+          );
       }
     });
 

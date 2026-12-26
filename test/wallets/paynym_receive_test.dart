@@ -473,8 +473,45 @@ void main() {
     expect(bob.info.cachedBalance.total.raw, BigInt.zero);
     expect(bob.info.cachedBalance.blockedTotal.raw, BigInt.zero);
     expect(await shownHistory(), isEmpty);
-    // It stays frozen in coin control, so it is never spent by accident.
+    // It is kept frozen, so that it is never spent by accident.
     expect((await coins())[connection]!.isBlocked, isTrue);
+  });
+
+  test("the 546 sat connection is only listed as a frozen output", () async {
+    final payment = pay(2000, (await toBob(0)).getSendAddressP2WPKH());
+    final connection = await aliceConnects();
+    await bob.refresh();
+
+    Set<String> listed(CCFilter filter, {String search = ""}) {
+      final ids = MainDB.instance.queryUTXOsSync(
+        walletId: "bob",
+        filter: filter,
+        sort: CCSortDescriptor.age,
+        searchTerm: search,
+        locale: "en_US",
+        cryptoCurrency: bob.cryptoCurrency,
+      );
+      final grouped = MainDB.instance.queryUTXOsGroupedByAddressSync(
+        walletId: "bob",
+        filter: filter,
+        sort: CCSortDescriptor.address,
+        searchTerm: search,
+        locale: "en_US",
+        cryptoCurrency: bob.cryptoCurrency,
+      );
+      expect(grouped.values.expand((e) => e).toSet(), ids.toSet());
+      return isar.utxos.getAllSync(ids).map((e) => e!.txid).toSet();
+    }
+
+    expect(listed(CCFilter.all), {payment});
+    expect(listed(CCFilter.available), {payment});
+    expect(listed(CCFilter.frozen), {connection});
+    expect(listed(CCFilter.all, search: connection), {connection});
+
+    await MainDB.instance.putUTXO(
+      (await coins())[connection]!.copyWith(isBlocked: false),
+    );
+    expect(listed(CCFilter.all), {payment, connection});
   });
 
   test("an unfrozen connection output is counted", () async {

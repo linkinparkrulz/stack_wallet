@@ -38,10 +38,6 @@ import 'electrumx_interface.dart';
 
 const String kPCodeKeyPrefix = "pCode_key_";
 
-/// Why the output that pays this wallet's notification address is frozen.
-const String kPaynymNotificationBlockedReason =
-    "Incoming paynym notification transaction.";
-
 /// How many unused addresses to watch per contact and address type. A sender
 /// moves on to the next address when a payment is made, even if it never
 /// confirms, so watching only the next one would miss later payments.
@@ -2127,9 +2123,7 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
   /// the user unfreezes it.
   @override
   bool ignoreUtxoInBalance(UTXO utxo) =>
-      (utxo.isBlocked &&
-          utxo.blockedReason == kPaynymNotificationBlockedReason) ||
-      super.ignoreUtxoInBalance(utxo);
+      utxo.isFrozenPaynymNotification || super.ignoreUtxoInBalance(utxo);
 
   @override
   FilterOperation? get transactionFilterOperation => FilterGroup.not(
