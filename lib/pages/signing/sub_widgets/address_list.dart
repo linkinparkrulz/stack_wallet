@@ -10,6 +10,7 @@ import '../../../utilities/constants.dart';
 import '../../../utilities/text_styles.dart';
 import '../../../utilities/util.dart';
 import '../../../wallets/isar/providers/wallet_info_provider.dart';
+import '../../../wallets/wallet/wallet_mixin_interfaces/sign_verify_interface.dart';
 import '../../../widgets/background.dart';
 import '../../../widgets/custom_buttons/app_bar_icon_button.dart';
 import '../../receive_view/addresses/address_card.dart';
@@ -146,19 +147,25 @@ class _AddressListState extends ConsumerState<AddressList> {
   Widget build(BuildContext context) {
     final coin = ref.watch(pWalletCoin(widget.walletId));
 
-    final ids = _search(_searchString);
+    final ids = _search(_searchString)
+        .where(
+          (id) => canSignMessageWith(
+            ref.read(mainDBProvider).isar.addresses.getSync(id)!.type,
+          ),
+        )
+        .toList();
 
     return ListView.separated(
       shrinkWrap: true,
       itemCount: ids.length,
-      separatorBuilder: (_, __) => Padding(
+      separatorBuilder: (_, _) => Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12),
         child: Util.isDesktop
             ? Container(
                 height: 1,
-                color: Theme.of(
-                  context,
-                ).extension<StackColors>()!.textFieldDefaultBG,
+                color: Theme.of(context)
+                    .extension<StackColors>()!
+                    .textFieldDefaultBG,
               )
             : const SizedBox(height: 2),
       ),

@@ -2436,6 +2436,13 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
       throw Exception("Cannot sign a message in a view only wallet");
     }
 
+    if (!canSignMessageWith(address.type)) {
+      throw Exception(
+        "A ${address.type.readableName} address cannot sign a message that "
+        "others can verify. Choose another address.",
+      );
+    }
+
     final signed = coinlib.MessageSignature.sign(
       key: await getPrivateKey(address),
       message: message,

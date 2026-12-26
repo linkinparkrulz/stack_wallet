@@ -6,6 +6,7 @@ import '../../../themes/stack_colors.dart';
 import '../../../utilities/constants.dart';
 import '../../../utilities/if_not_already.dart';
 import '../../../utilities/show_loading.dart';
+import '../../../utilities/signed_message.dart';
 import '../../../utilities/text_styles.dart';
 import '../../../utilities/util.dart';
 import '../../../wallets/wallet/wallet_mixin_interfaces/paynym_interface.dart';
@@ -25,8 +26,38 @@ final class _VerifyState {
     required this.signature,
   });
 
-  bool get isValid =>
-      message.isNotEmpty && signature.isNotEmpty && address.isNotEmpty;
+  /// What to verify: the block in [message] if there is one, or else [message]
+  /// with the separate [address] and [signature].
+  SignedMessage get signed {
+    final block = SignedMessage.tryParse(message);
+    if (block == null) {
+      return SignedMessage(
+        message: message,
+        address: address,
+        signature: signature,
+      );
+    }
+    return block.address.isNotEmpty
+        ? block
+        : SignedMessage(
+            message: block.message,
+            address: address,
+            signature: block.signature,
+          );
+  }
+
+  /// Whether [message] is only the text, or does not say who signed it.
+  bool get needsSignature =>
+      message.trim().isNotEmpty && SignedMessage.tryParse(message) == null;
+  bool get needsAddress =>
+      needsSignature || SignedMessage.tryParse(message)?.address == "";
+
+  bool get isValid {
+    final signed = this.signed;
+    return signed.message.isNotEmpty &&
+        signed.signature.isNotEmpty &&
+        signed.address.isNotEmpty;
+  }
 
   _VerifyState copyWith({String? address, String? message, String? signature}) {
     return _VerifyState(
@@ -87,15 +118,9 @@ class _VerifyMessageFormState extends ConsumerState<VerifyMessageForm> {
       Exception? ex;
       final state = ref.read(_pVerifyState);
 
-      final verified = await showLoading(
-        whileFuture:
-            (ref.read(pWallets).getWallet(widget.walletId)
-                    as SignVerifyInterface)
-                .verifyMessage(
-                  messageController.text,
-                  address: addressController.text,
-                  signature: signatureController.text,
-                ),
+      final signed = state.signed;
+      final signer = await showLoading(
+        whileFuture: _findSigner(signed),
         context: context,
         message: "Verifying...",
         delay: const Duration(seconds: 1),
@@ -109,9 +134,14 @@ class _VerifyMessageFormState extends ConsumerState<VerifyMessageForm> {
           await showDialog<void>(
             context: context,
             builder: (context) => StackOkDialog(
-              title: verified == true
+              title: signer != null
                   ? "Verification succeeded"
                   : "Verification failed",
+              message: signer != null
+                  ? "This message was signed by $signer.\n\n"
+                        "Check that this is who you expect."
+                  : "The signature does not match this message and "
+                        "${signed.address}.",
               maxWidth: Util.isDesktop ? 400 : null,
               desktopPopRootNavigator: Util.isDesktop,
             ),
@@ -119,6 +149,33 @@ class _VerifyMessageFormState extends ConsumerState<VerifyMessageForm> {
         }
       }
     }).execute;
+  }
+
+  /// Who signed [signed], or null if the signature is not valid.
+  Future<String?> _findSigner(SignedMessage signed) async {
+    final wallet = ref.read(pWallets).getWallet(widget.walletId);
+    for (final message in signed.messageCandidates) {
+      final bool verified;
+      try {
+        verified = await (wallet as SignVerifyInterface).verifyMessage(
+          message,
+          address: signed.address,
+          signature: signed.signature,
+        );
+      } on FormatException {
+        // Not a signature at all, for example cut off when copied.
+        return null;
+      }
+      if (verified) {
+        final code = wallet is PaynymInterface
+            ? await wallet.findPaymentCodeOf(signed.address)
+            : null;
+        return code == null
+            ? signed.address
+            : "the payment code $code (${signed.address})";
+      }
+    }
+    return null;
   }
 
   @override
@@ -131,6 +188,11 @@ class _VerifyMessageFormState extends ConsumerState<VerifyMessageForm> {
 
   @override
   Widget build(BuildContext context) {
+    final needsAddress = ref.watch(_pVerifyState.select((s) => s.needsAddress));
+    final needsSignature = ref.watch(
+      _pVerifyState.select((s) => s.needsSignature),
+    );
+
     return ConditionalParent(
       condition: !Util.isDesktop,
       builder: (child) => Padding(
@@ -142,7 +204,7 @@ class _VerifyMessageFormState extends ConsumerState<VerifyMessageForm> {
         children: [
           SizedBox(height: Util.isDesktop ? 20 : 12),
 
-          SelectableText("Message", style: _getStyle(context)),
+          SelectableText("Signed message", style: _getStyle(context)),
           SizedBox(height: Util.isDesktop ? 10 : 8),
           AdaptiveTextField(
             controller: messageController,
@@ -152,8 +214,9 @@ class _VerifyMessageFormState extends ConsumerState<VerifyMessageForm> {
             smartDashesType: SmartDashesType.disabled,
             smartQuotesType: SmartQuotesType.disabled,
             enableSuggestions: false,
-            minLines: 1,
-            maxLines: 5,
+            minLines: 6,
+            maxLines: 12,
+            hintText: "Paste the whole signed message",
             onChangedComprehensive: (_) {
               if (mounted) {
                 ref.read(_pVerifyState.notifier).state = ref
@@ -162,43 +225,47 @@ class _VerifyMessageFormState extends ConsumerState<VerifyMessageForm> {
               }
             },
           ),
-          SizedBox(height: Util.isDesktop ? 20 : 12),
+          if (needsAddress) ...[
+            SizedBox(height: Util.isDesktop ? 20 : 12),
 
-          SelectableText(
-            ref.watch(pWallets).getWallet(widget.walletId) is PaynymInterface
-                ? "Address or payment code"
-                : "Address",
-            style: _getStyle(context),
-          ),
-          SizedBox(height: Util.isDesktop ? 10 : 8),
-          AdaptiveTextField(
-            controller: addressController,
-            showPasteClearButton: true,
-            maxLines: 1,
-            onChangedComprehensive: (_) {
-              if (mounted) {
-                ref.read(_pVerifyState.notifier).state = ref
-                    .read(_pVerifyState)
-                    .copyWith(address: addressController.text);
-              }
-            },
-          ),
-          SizedBox(height: Util.isDesktop ? 20 : 12),
+            SelectableText(
+              ref.watch(pWallets).getWallet(widget.walletId) is PaynymInterface
+                  ? "Address or payment code"
+                  : "Address",
+              style: _getStyle(context),
+            ),
+            SizedBox(height: Util.isDesktop ? 10 : 8),
+            AdaptiveTextField(
+              controller: addressController,
+              showPasteClearButton: true,
+              maxLines: 1,
+              onChangedComprehensive: (_) {
+                if (mounted) {
+                  ref.read(_pVerifyState.notifier).state = ref
+                      .read(_pVerifyState)
+                      .copyWith(address: addressController.text);
+                }
+              },
+            ),
+          ],
+          if (needsSignature) ...[
+            SizedBox(height: Util.isDesktop ? 20 : 12),
 
-          SelectableText("Signature", style: _getStyle(context)),
-          SizedBox(height: Util.isDesktop ? 10 : 8),
-          AdaptiveTextField(
-            controller: signatureController,
-            showPasteClearButton: true,
-            maxLines: 1,
-            onChangedComprehensive: (_) {
-              if (mounted) {
-                ref.read(_pVerifyState.notifier).state = ref
-                    .read(_pVerifyState)
-                    .copyWith(signature: signatureController.text);
-              }
-            },
-          ),
+            SelectableText("Signature", style: _getStyle(context)),
+            SizedBox(height: Util.isDesktop ? 10 : 8),
+            AdaptiveTextField(
+              controller: signatureController,
+              showPasteClearButton: true,
+              maxLines: 1,
+              onChangedComprehensive: (_) {
+                if (mounted) {
+                  ref.read(_pVerifyState.notifier).state = ref
+                      .read(_pVerifyState)
+                      .copyWith(signature: signatureController.text);
+                }
+              },
+            ),
+          ],
 
           const SizedBox(height: 32),
 
