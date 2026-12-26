@@ -1434,6 +1434,24 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
     return (addresses: addressArray, index: highestIndexWithHistory);
   }
 
+  /// Sends [request] for each of [items] to a server that cannot batch, a few
+  /// at a time. One by one, every address costs a full round trip, which takes
+  /// minutes over Tor. Responses are in the order of [items].
+  Future<List<R>> _requestEach<I, R>(
+    Iterable<I> items,
+    Future<R> Function(I) request,
+  ) async {
+    const maxPending = 10;
+    final all = items.toList();
+    final List<R> responses = [];
+    for (int i = 0; i < all.length; i += maxPending) {
+      responses.addAll(
+        await Future.wait(all.skip(i).take(maxPending).map(request)),
+      );
+    }
+    return responses;
+  }
+
   Future<List<Map<String, dynamic>>> fetchHistory(
     Iterable<String> allAddresses,
   ) async {
@@ -1475,21 +1493,16 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
           }
         }
       } else {
-        for (int i = 0; i < allAddresses.length; i++) {
-          final addressString = allAddresses.elementAt(i);
-          final scriptHash = cryptoCurrency.addressToScriptHash(
-            address: addressString,
-          );
-
-          final response = await electrumXClient.getHistory(
-            scripthash: scriptHash,
-          );
-
-          for (int j = 0; j < response.length; j++) {
-            response[j]["address"] = addressString;
-            if (!allTxHashes.contains(response[j])) {
-              allTxHashes.add(response[j]);
-            }
+        final responses = await _requestEach(
+          allAddresses,
+          (address) => electrumXClient.getHistory(
+            scripthash: cryptoCurrency.addressToScriptHash(address: address),
+          ),
+        );
+        for (final (index, address) in allAddresses.indexed) {
+          for (final entry in responses[index]) {
+            entry["address"] = address;
+            allTxHashes.add(entry);
           }
         }
       }
@@ -2157,16 +2170,15 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
           }
         }
       } else {
-        for (int i = 0; i < allAddresses.length; i++) {
-          final scriptHash = cryptoCurrency.addressToScriptHash(
-            address: allAddresses[i].value,
-          );
-
-          final utxos = await electrumXClient.getUTXOs(scripthash: scriptHash);
-          if (utxos.isNotEmpty) {
-            fetchedUtxoList.add(utxos);
-          }
-        }
+        final responses = await _requestEach(
+          allAddresses,
+          (address) => electrumXClient.getUTXOs(
+            scripthash: cryptoCurrency.addressToScriptHash(
+              address: address.value,
+            ),
+          ),
+        );
+        fetchedUtxoList.addAll(responses.where((utxos) => utxos.isNotEmpty));
       }
 
       final List<UTXO> outputArray = [];
