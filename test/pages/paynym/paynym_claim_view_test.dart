@@ -4,6 +4,7 @@ import 'package:bip47/bip47.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:stackwallet/models/isar/models/blockchain_data/address.dart';
 import 'package:stackwallet/models/isar/stack_theme.dart';
 import 'package:stackwallet/models/paynym/created_paynym.dart';
 import 'package:stackwallet/models/paynym/paynym_account.dart';
@@ -18,6 +19,8 @@ import 'package:stackwallet/services/wallets.dart';
 import 'package:stackwallet/themes/stack_colors.dart';
 import 'package:stackwallet/themes/theme_providers.dart';
 import 'package:stackwallet/utilities/paynym_is_api.dart';
+import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
+import 'package:stackwallet/wallets/isar/models/wallet_info.dart';
 import 'package:stackwallet/wallets/wallet/wallet.dart';
 import 'package:stackwallet/wallets/wallet/wallet_mixin_interfaces/paynym_interface.dart';
 
@@ -32,6 +35,15 @@ class _Code extends Fake implements PaymentCode {
 
 class _Wallet extends Fake implements PaynymInterface {
   bool usesSegwit = false;
+  AddressType addressType = AddressType.p2wpkh;
+
+  @override
+  WalletInfo get info => WalletInfo.createNew(
+    coin: Bitcoin(CryptoCurrencyNetwork.main),
+    name: "id",
+    walletIdOverride: "id",
+    overrideAddressType: addressType,
+  );
 
   @override
   Future<PaymentCode> getPaymentCode({
@@ -78,7 +90,7 @@ class _Api extends PaynymIsApi {
   Future<PaynymResponse<CreatedPaynym>> create(String code) async {
     _connect();
     return PaynymResponse(
-      CreatedPaynym(false, null, "id", null, null),
+      CreatedPaynym(false, null, "id", "+me", null),
       200,
       "",
     );
@@ -197,6 +209,18 @@ void main() {
     expect(find.text(error), findsOneWidget);
     expect(find.text("PayNym home"), findsNothing);
     expect(wallets.wallet.usesSegwit, isFalse);
+  });
+
+  testWidgets("only a Taproot wallet is told that it switches", (tester) async {
+    final notice = find.textContaining("instead of Taproot");
+    await open(tester, _Api());
+    expect(find.text("+me"), findsOneWidget);
+    expect(notice, findsNothing);
+
+    await tester.pumpWidget(const SizedBox());
+    wallets.wallet.addressType = AddressType.p2tr;
+    await open(tester, _Api());
+    expect(notice, findsOneWidget);
   });
 
   testWidgets("a PayNym claimed with another code is not claimed again", (

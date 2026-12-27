@@ -178,11 +178,10 @@ class Bitcoin extends Bip39HDCurrency
 
       // TODO: [prio=high] verify this works similarly to bitcoindart's p2sh or something(!!)
       case DerivePathType.bip49:
-        final p2wpkhScript =
-            coinlib.P2WPKHAddress.fromPublicKey(
-              publicKey,
-              hrp: networkParams.bech32Hrp,
-            ).program.script;
+        final p2wpkhScript = coinlib.P2WPKHAddress.fromPublicKey(
+          publicKey,
+          hrp: networkParams.bech32Hrp,
+        ).program.script;
 
         final addr = coinlib.P2SHAddress.fromRedeemScript(
           p2wpkhScript,
@@ -305,7 +304,8 @@ class Bitcoin extends Bip39HDCurrency
   int get targetBlockTimeSeconds => 600;
 
   @override
-  DerivePathType get defaultDerivePathType => DerivePathType.bip86;
+  // Most wallets pay to SegWit addresses, so Taproot change would stand out.
+  DerivePathType get defaultDerivePathType => DerivePathType.bip84;
 
   @override
   Uri defaultBlockExplorer(String txid) {

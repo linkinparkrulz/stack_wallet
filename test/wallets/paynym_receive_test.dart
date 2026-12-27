@@ -328,6 +328,8 @@ void main() {
           coin: bob.cryptoCurrency,
           name: "Bob",
           walletIdOverride: "bob",
+          // As created before SegWit was the default.
+          overrideAddressType: AddressType.p2tr,
         ),
       ),
     );
@@ -732,6 +734,36 @@ void main() {
         throwsA(isA<PaynymSendException>()),
       );
     });
+  });
+
+  test("a new wallet uses SegWit, and still finds its Taproot coins when it "
+      "is restored from its seed", () async {
+    final old = (await bob.getCurrentReceivingAddress())!.value;
+    expect(old, startsWith("bc1p"));
+    final coin = pay(40000, old);
+
+    await isar.writeTxn(() async {
+      await isar.addresses.clear();
+      await isar.walletInfo.clear();
+      await isar.walletInfo.put(
+        WalletInfo.createNew(
+          coin: bob.cryptoCurrency,
+          name: "Bob",
+          walletIdOverride: "bob",
+        ),
+      );
+    });
+    await bob.recover(isRescan: false);
+    await bob.refresh();
+
+    expect((await coins()).keys, [coin]);
+    await bob.checkChangeAddressForTransactions();
+    for (final address in [
+      await bob.getCurrentReceivingAddress(),
+      await bob.getCurrentChangeAddress(),
+    ]) {
+      expect(address!.value, startsWith("bc1q"));
+    }
   });
 
   test("contacts are paid on SegWit, even if they accept Taproot", () async {

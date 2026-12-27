@@ -90,10 +90,11 @@ void main() {
           coin: wallet.cryptoCurrency,
           name: 'address-rotation-test',
           walletIdOverride: wallet.walletId,
+          overrideAddressType: AddressType.p2tr,
         ),
       ),
     );
-    // The Taproot address every Bitcoin wallet starts with.
+    // The Taproot address of a wallet from before SegWit was the default.
     await wallet.checkSaveInitialReceivingAddress();
   });
 

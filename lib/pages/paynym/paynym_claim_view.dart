@@ -14,6 +14,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import '../../models/isar/models/blockchain_data/address.dart';
 import '../../models/paynym/created_paynym.dart';
 import '../../models/paynym/paynym_account.dart';
 import '../../providers/global/paynym_api_provider.dart';
@@ -55,11 +56,14 @@ class _PaynymClaimViewState extends ConsumerState<PaynymClaimView> {
   /// The PayNym paynym.rs generated for [_pCode], shown before claiming.
   late final Future<CreatedPaynym?> _created;
 
+  late final bool _usesTaproot;
+
   @override
   void initState() {
     super.initState();
     final wallet =
         ref.read(pWallets).getWallet(widget.walletId) as PaynymInterface;
+    _usesTaproot = wallet.info.mainAddressType == AddressType.p2tr;
     _pCode = wallet
         .getPaymentCode(isSegwit: true)
         .then((code) => code.toString());
@@ -278,14 +282,16 @@ class _PaynymClaimViewState extends ConsumerState<PaynymClaimView> {
                         style: subtitleStyle,
                         textAlign: TextAlign.center,
                       ),
-                      const SizedBox(height: 12),
-                      Text(
-                        "For privacy, your wallet will then use SegWit "
-                        "addresses instead of Taproot. Coins you already have "
-                        "stay in your wallet.",
-                        style: subtitleStyle,
-                        textAlign: TextAlign.center,
-                      ),
+                      if (_usesTaproot) ...[
+                        const SizedBox(height: 12),
+                        Text(
+                          "For privacy, your wallet will then use SegWit "
+                          "addresses instead of Taproot. Coins you already "
+                          "have stay in your wallet.",
+                          style: subtitleStyle,
+                          textAlign: TextAlign.center,
+                        ),
+                      ],
                     ],
                   );
                 },
