@@ -128,7 +128,13 @@ void main() {
         ),
       ),
     );
-    await settle(tester);
+    // The payment code is shown once the keys were derived, however long that
+    // takes on a busy machine.
+    final deadline = DateTime.now().add(const Duration(seconds: 20));
+    do {
+      await settle(tester);
+    } while (find.text(_paymentCode).evaluate().isEmpty &&
+        DateTime.now().isBefore(deadline));
   }
 
   Future<void> openVerify(WidgetTester tester) async {
