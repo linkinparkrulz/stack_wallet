@@ -29,6 +29,10 @@ class PaynymIsApi {
   static const String baseURL = "https://paynym.rs";
   static const String version = "/v1";
 
+  /// The longest any one request may take. Without a limit, a server that
+  /// accepts the connection but never answers would block its caller forever.
+  static const Duration requestTimeout = Duration(seconds: 30);
+
   HTTP client = HTTP();
 
   Future<Tuple2<Map<String, dynamic>, int>> _post(
@@ -48,16 +52,18 @@ class PaynymIsApi {
       'content-length': contentLength
           .toString(), // Set the Content-Length header.
     }..addAll(additionalHeaders);
-    final response = await client.post(
-      url: uri,
-      headers: headers,
-      body: jsonEncode(body),
-      proxyInfo: !AppConfig.hasFeature(AppFeature.tor)
-          ? null
-          : Prefs.instance.useTor
-          ? TorService.sharedInstance.getProxyInfo()
-          : null,
-    );
+    final response = await client
+        .post(
+          url: uri,
+          headers: headers,
+          body: jsonEncode(body),
+          proxyInfo: !AppConfig.hasFeature(AppFeature.tor)
+              ? null
+              : Prefs.instance.useTor
+              ? TorService.sharedInstance.getProxyInfo()
+              : null,
+        )
+        .timeout(requestTimeout);
 
     // debugPrint("Paynym request uri: $uri");
     // debugPrint("Paynym request body: $body");

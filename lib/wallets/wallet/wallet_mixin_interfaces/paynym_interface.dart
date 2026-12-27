@@ -26,6 +26,7 @@ import '../../../utilities/bip47_utils.dart';
 import '../../../utilities/enums/derive_path_type_enum.dart';
 import '../../../utilities/extensions/extensions.dart';
 import '../../../utilities/logger.dart';
+import '../../../utilities/paynym_is_api.dart';
 import '../../crypto_currency/crypto_currency.dart';
 import '../../crypto_currency/interfaces/paynym_currency_interface.dart';
 import '../../models/tx_data.dart';
@@ -1372,6 +1373,30 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
     }
 
     return codes;
+  }
+
+  @visibleForTesting
+  PaynymIsApi paynymIsApi = PaynymIsApi();
+
+  /// The payment codes that follow, or are followed by, this wallet's PayNym.
+  /// Never throws, as the wallet works without paynym.rs.
+  Future<Set<String>> fetchPaynymContactCodes() async {
+    try {
+      // isSegwit does not matter here at all
+      final myCode = await getPaymentCode(isSegwit: false);
+      final account = (await paynymIsApi.nym(myCode.toString())).value;
+      return {
+        for (final contact in [...?account?.followers, ...?account?.following])
+          contact.code,
+      };
+    } catch (e, s) {
+      Logging.instance.w(
+        "Could not get PayNym contacts",
+        error: e,
+        stackTrace: s,
+      );
+      return {};
+    }
   }
 
   Future<void> checkForNotificationTransactionsTo(
