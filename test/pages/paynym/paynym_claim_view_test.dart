@@ -31,11 +31,16 @@ class _Code extends Fake implements PaymentCode {
 }
 
 class _Wallet extends Fake implements PaynymInterface {
+  bool usesSegwit = false;
+
   @override
   Future<PaymentCode> getPaymentCode({
     required bool isSegwit,
     bool isTaproot = false,
-  }) async => _Code();
+  }) async {
+    expect(isTaproot, isFalse);
+    return _Code();
+  }
 
   @override
   Future<List<String>> getMyPaymentCodeStrings() async => [_code];
@@ -43,17 +48,26 @@ class _Wallet extends Fake implements PaynymInterface {
   @override
   Future<String> signStringWithNotificationKey(String data) async =>
       "signed $data";
+
+  @override
+  Future<bool> useSegwitForPaynym() async => usesSegwit = true;
+
+  @override
+  Future<void> refresh() async {}
 }
 
 class _Wallets extends Fake implements Wallets {
+  final wallet = _Wallet();
+
   @override
-  Wallet getWallet(String walletId) => _Wallet();
+  Wallet getWallet(String walletId) => wallet;
 }
 
 /// paynym.rs, which can be offline or refuse a claim.
 class _Api extends PaynymIsApi {
   bool online = true;
   int claimStatus = 200;
+  bool claimed = false;
   String? signature;
 
   void _connect() {
@@ -83,6 +97,7 @@ class _Api extends PaynymIsApi {
   ) async {
     _connect();
     this.signature = signature;
+    claimed = claimStatus == 200;
     return PaynymResponse(null, claimStatus, "");
   }
 
@@ -95,7 +110,7 @@ class _Api extends PaynymIsApi {
       "id",
       "+me",
       true,
-      [PaynymCode(true, true, _code)],
+      [PaynymCode(claimed, true, _code)],
       const [],
       const [],
     ),
@@ -106,6 +121,9 @@ class _Api extends PaynymIsApi {
 
 void main() {
   const error = "Could not claim your PayNym";
+
+  late _Wallets wallets;
+  setUp(() => wallets = _Wallets());
 
   /// Opens the claim screen on top of another page, in the smallest window
   /// Stack opens on desktop.
@@ -119,7 +137,7 @@ void main() {
       ProviderScope(
         overrides: [
           themeProvider.overrideWithValue(StateController(theme)),
-          pWallets.overrideWithValue(_Wallets()),
+          pWallets.overrideWithValue(wallets),
           paynymAPIProvider.overrideWithValue(api),
         ],
         child: MaterialApp(
@@ -160,9 +178,12 @@ void main() {
     await tap(tester, "OK");
     expect(find.text(error), findsNothing);
 
+    expect(wallets.wallet.usesSegwit, isFalse);
+
     api.online = true;
     await tap(tester, "Claim");
     expect(api.signature, "signed token");
+    expect(wallets.wallet.usesSegwit, isTrue);
     expect(find.text("PayNym home"), findsOneWidget);
   });
 
@@ -175,5 +196,18 @@ void main() {
     expect(find.text("Claiming PayNym"), findsNothing);
     expect(find.text(error), findsOneWidget);
     expect(find.text("PayNym home"), findsNothing);
+    expect(wallets.wallet.usesSegwit, isFalse);
+  });
+
+  testWidgets("a PayNym claimed with another code is not claimed again", (
+    tester,
+  ) async {
+    final api = _Api()..claimed = true;
+    await open(tester, api);
+
+    await tap(tester, "Claim");
+    expect(api.signature, isNull);
+    expect(wallets.wallet.usesSegwit, isTrue);
+    expect(find.text("PayNym home"), findsOneWidget);
   });
 }

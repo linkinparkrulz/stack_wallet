@@ -27,8 +27,9 @@ Future<PaynymAccount?> findPaynymAccount(
   return unclaimed;
 }
 
-/// Registers the codes of [wallet] that [account] does not list yet, so that
-/// other wallets find this PayNym by any of them. Needs a claimed code.
+/// Registers the v1 and segwit codes of [wallet] that [account] does not list
+/// yet, as Samourai and Ashigaru do, so that other wallets find this PayNym by
+/// either. Needs a claimed code.
 Future<void> addMissingPaymentCodes(
   PaynymIsApi api,
   PaynymInterface wallet,
@@ -41,6 +42,9 @@ Future<void> addMissingPaymentCodes(
   if (claimed == null) return;
 
   for (final code in account.missingCodes(myCodes)) {
+    // Do not invite payments to Taproot addresses.
+    if (PaynymAccountLite.inferTaproot(code)) continue;
+
     final token = (await api.token(claimed.code)).value;
     if (token == null) return;
     final signature = await wallet.signStringWithNotificationKey(token);
@@ -61,6 +65,7 @@ Future<PaynymAccount?> fetchMyClaimedPaynym(
   final account = await findPaynymAccount(api, myCodes);
   if (account == null || !account.isClaimedBy(myCodes)) return null;
 
+  await wallet.useSegwitForPaynym();
   unawaited(
     addMissingPaymentCodes(api, wallet, account, myCodes).catchError(
       (Object e, StackTrace s) =>

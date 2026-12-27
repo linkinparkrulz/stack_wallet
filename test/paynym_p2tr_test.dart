@@ -96,7 +96,7 @@ void main() {
         isA<PaynymSendException>().having(
           (error) => error.message,
           'message',
-          contains('non-Taproot UTXO'),
+          contains('not on a Taproot address'),
         ),
       ),
     );

@@ -49,7 +49,7 @@ class PaynymClaimView extends ConsumerStatefulWidget {
 }
 
 class _PaynymClaimViewState extends ConsumerState<PaynymClaimView> {
-  /// The segwit + taproot code this wallet registers on paynym.rs.
+  /// The segwit code this wallet registers on paynym.rs.
   late final Future<String> _pCode;
 
   /// The PayNym paynym.rs generated for [_pCode], shown before claiming.
@@ -61,7 +61,7 @@ class _PaynymClaimViewState extends ConsumerState<PaynymClaimView> {
     final wallet =
         ref.read(pWallets).getWallet(widget.walletId) as PaynymInterface;
     _pCode = wallet
-        .getPaymentCode(isSegwit: true, isTaproot: true)
+        .getPaymentCode(isSegwit: true)
         .then((code) => code.toString());
     _created = _pCode.then(
       (code) async => (await ref.read(paynymAPIProvider).create(code)).value,
@@ -98,11 +98,16 @@ class _PaynymClaimViewState extends ConsumerState<PaynymClaimView> {
     final PaynymAccount account;
     try {
       final pCode = await _pCode;
-      // Ask again instead of using [_created], which may have failed.
-      final created = (await api.create(pCode)).value;
+      myCodes = await wallet.getMyPaymentCodeStrings();
+      // The PayNym may be claimed with another code of this wallet.
+      final existing = await findPaynymAccount(api, myCodes);
       if (cancelled || !mounted) return;
 
-      if (created?.claimed != true) {
+      if (existing?.isClaimedBy(myCodes) != true) {
+        // Ask again instead of using [_created], which may have failed.
+        await api.create(pCode);
+        if (cancelled || !mounted) return;
+
         final token = await api.token(pCode);
         if (cancelled || !mounted) return;
         if (token.value == null) throw Exception("No token: $token");
@@ -121,10 +126,10 @@ class _PaynymClaimViewState extends ConsumerState<PaynymClaimView> {
         }
       }
 
-      myCodes = await wallet.getMyPaymentCodeStrings();
       final found = await findPaynymAccount(api, myCodes);
-      if (cancelled || !mounted) return;
       if (found == null) throw Exception("Claimed PayNym not found");
+      await wallet.useSegwitForPaynym();
+      if (cancelled || !mounted) return;
       account = found;
     } catch (e, s) {
       Logging.instance.w("Claiming PayNym", error: e, stackTrace: s);
@@ -143,6 +148,8 @@ class _PaynymClaimViewState extends ConsumerState<PaynymClaimView> {
     }
 
     _closeDialogs(isDesktop);
+    // Checks the new SegWit addresses for earlier use.
+    unawaited(wallet.refresh());
     unawaited(
       addMissingPaymentCodes(api, wallet, account, myCodes).catchError(
         (Object e, StackTrace s) => Logging.instance.w(
@@ -268,6 +275,14 @@ class _PaynymClaimViewState extends ConsumerState<PaynymClaimView> {
                       Text(
                         "This PayNym was made for your wallet.\n"
                         "Claim it to prove it is yours. Claiming is free.",
+                        style: subtitleStyle,
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        "For privacy, your wallet will then use SegWit "
+                        "addresses instead of Taproot. Coins you already have "
+                        "stay in your wallet.",
                         style: subtitleStyle,
                         textAlign: TextAlign.center,
                       ),

@@ -18,6 +18,7 @@ import '../../../../pages/wallet_view/transaction_views/tx_v2/transaction_v2_lis
 import '../../../../providers/global/wallets_provider.dart';
 import '../../../../utilities/clipboard_interface.dart';
 import '../../../../wallets/crypto_currency/crypto_currency.dart';
+import '../../../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../../../wallets/wallet/impl/bitcoin_frost_wallet.dart';
 import '../../../../wallets/wallet/impl/solana_wallet.dart' show SolanaWallet;
 import '../../../../wallets/wallet/wallet_mixin_interfaces/slatepack_interface.dart';
@@ -178,6 +179,14 @@ class _MyWalletState extends ConsumerState<MyWallet> {
               Padding(
                 padding: const EdgeInsets.all(20),
                 child: DesktopReceive(
+                  // Claiming a PayNym changes the address types offered.
+                  key: ValueKey(
+                    ref.watch(
+                      pWalletInfo(widget.walletId).select(
+                        (info) => (info.mainAddressType, info.isPaynymClaimed),
+                      ),
+                    ),
+                  ),
                   walletId: widget.walletId,
                   contractAddress: widget.contractAddress,
                 ),

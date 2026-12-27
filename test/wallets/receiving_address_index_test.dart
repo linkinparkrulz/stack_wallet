@@ -9,6 +9,7 @@ import 'package:stackwallet/models/isar/models/blockchain_data/address.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/transaction.dart';
 import 'package:stackwallet/utilities/enums/derive_path_type_enum.dart';
 import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
+import 'package:stackwallet/wallets/isar/models/wallet_info.dart';
 import 'package:stackwallet/wallets/wallet/impl/bitcoin_wallet.dart';
 
 import '../support/isar_test_utils.dart';
@@ -23,6 +24,13 @@ class _Wallet extends BitcoinWallet {
 
   @override
   bool get isViewOnly => false;
+
+  @override
+  WalletInfo get info => WalletInfo.createNew(
+    coin: cryptoCurrency,
+    name: walletId,
+    walletIdOverride: walletId,
+  );
 
   @override
   Future<coinlib.HDPrivateKey> getRootHDNode() async =>

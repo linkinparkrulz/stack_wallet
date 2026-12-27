@@ -168,6 +168,12 @@ class WalletInfo implements IsarId {
   bool get isLegacyAddressesEnabled =>
       otherData[WalletInfoKeys.enableLegacyAddresses] as bool? ?? false;
 
+  /// Whether this wallet has a claimed PayNym, so it uses SegWit addresses and
+  /// no Taproot ones.
+  @ignore
+  bool get isPaynymClaimed =>
+      otherData[WalletInfoKeys.paynymClaimed] as bool? ?? false;
+
   //============================================================================
   //=============    Updaters   ================================================
 
@@ -333,6 +339,17 @@ class WalletInfo implements IsarId {
       });
     }
   }
+
+  /// Sets the type of address this wallet receives on and gets change on.
+  Future<void> updateMainAddressType({
+    required AddressType newType,
+    required Isar isar,
+  }) => isar.writeTxn(() async {
+    final thisInfo = await isar.walletInfo.get(id) ?? this;
+    if (thisInfo.mainAddressType == newType) return;
+    await isar.walletInfo.delete(thisInfo.id);
+    await isar.walletInfo.put(thisInfo.copyWith(mainAddressType: newType));
+  });
 
   /// update [otherData] with the map entries in [newEntries]
   Future<void> updateOtherData({
@@ -585,4 +602,5 @@ abstract class WalletInfoKeys {
       "solanaCustomTokenMintAddressesKey";
   static const String firoMasternodeCollateralDismissed =
       "firoMasternodeCollateralDismissedKey";
+  static const String paynymClaimed = "paynymClaimedKey";
 }

@@ -15,9 +15,13 @@ import 'package:stackwallet/electrumx_rpc/electrumx_client.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/v2/transaction_v2.dart';
 import 'package:stackwallet/models/isar/models/isar_models.dart';
 import 'package:stackwallet/models/paynym/paynym_account.dart';
+import 'package:stackwallet/models/paynym/paynym_account_lite.dart';
+import 'package:stackwallet/models/paynym/paynym_code.dart';
 import 'package:stackwallet/models/paynym/paynym_response.dart';
+import 'package:stackwallet/utilities/enums/derive_path_type_enum.dart';
 import 'package:stackwallet/utilities/extensions/extensions.dart';
 import 'package:stackwallet/utilities/flutter_secure_storage_interface.dart';
+import 'package:stackwallet/utilities/my_paynym.dart';
 import 'package:stackwallet/utilities/paynym_is_api.dart';
 import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
 import 'package:stackwallet/wallets/isar/models/wallet_info.dart';
@@ -199,6 +203,23 @@ class _PaynymRs extends PaynymIsApi {
     String code, [
     bool compact = false,
   ]) => answer();
+
+  final List<String> added = [];
+
+  @override
+  Future<PaynymResponse<String>> token(String code) async =>
+      PaynymResponse("token", 200, "");
+
+  @override
+  Future<PaynymResponse<bool>> add(
+    String token,
+    String signature,
+    String nymID,
+    String code,
+  ) async {
+    added.add(code);
+    return PaynymResponse(true, 200, "");
+  }
 }
 
 class _Storage extends FakeSecureStorage {
@@ -523,6 +544,141 @@ void main() {
     await bob.refresh();
 
     expect(bob.info.cachedBalance.spendable.raw.toInt(), 546);
+  });
+
+  group("once the PayNym is claimed", () {
+    Future<PaynymAccount> claimedAccount({bool taproot = false}) async =>
+        PaynymAccount(
+          "id",
+          "+bob",
+          true,
+          [
+            PaynymCode(
+              true,
+              true,
+              (await bob.getPaymentCode(
+                isSegwit: true,
+                isTaproot: taproot,
+              )).toString(),
+            ),
+          ],
+          const [],
+          const [],
+        );
+
+    test("the wallet receives and gets change on SegWit", () async {
+      final taproot = (await bob.getCurrentReceivingAddress())!;
+      expect(taproot.type, AddressType.p2tr);
+      final coin = pay(3000, taproot.value);
+      await bob.refresh();
+      expect(bob.info.mainAddressType, AddressType.p2tr);
+      expect(bob.supportedAddressTypes, contains(AddressType.p2tr));
+
+      // Another device used this seed's first SegWit addresses.
+      final account = await claimedAccount();
+      final segwit = await bob.getOrCreateCurrentReceivingAddress(
+        derivePathType: DerivePathType.bip84,
+      );
+      final onSegwit = pay(1000, segwit.value);
+      paynymRs.answer = () async => PaynymResponse(account, 200, "");
+      await bob.refresh();
+
+      expect(bob.info.mainAddressType, AddressType.p2wpkh);
+      expect(bob.supportedAddressTypes, {
+        AddressType.p2pkh,
+        AddressType.p2wpkh,
+      });
+      final receiving = (await bob.getCurrentReceivingAddress())!;
+      expect(receiving.type, AddressType.p2wpkh);
+      expect(receiving.derivationIndex, 1);
+      expect(bob.info.cachedReceivingAddress, receiving.value);
+      expect((await bob.getCurrentChangeAddress())!.type, AddressType.p2wpkh);
+
+      // Taproot coins are kept, also ones that arrive later.
+      final later = pay(5000, taproot.value);
+      await bob.refresh();
+      expect((await coins()).keys, containsAll([coin, onSegwit, later]));
+      expect(bob.info.cachedBalance.spendable.raw.toInt(), 9000);
+      expect((await bob.getCurrentReceivingAddress())!.value, receiving.value);
+    });
+
+    test("it stays on SegWit without paynym.rs", () async {
+      await bob.useSegwitForPaynym();
+      // As after restoring a backup.
+      await bob.info.updateMainAddressType(
+        newType: AddressType.p2tr,
+        isar: isar,
+      );
+      await bob.refresh();
+      expect(bob.info.mainAddressType, AddressType.p2wpkh);
+    });
+
+    test("only the v1 and SegWit codes are registered", () async {
+      for (final taproot in [false, true]) {
+        paynymRs.added.clear();
+        final account = await claimedAccount(taproot: taproot);
+        paynymRs.answer = () async => PaynymResponse(account, 200, "");
+        expect(await fetchMyClaimedPaynym(bob, paynymRs), account);
+        await pumpEventQueue();
+        expect(paynymRs.added, [
+          (await bob.getPaymentCode(isSegwit: false)).toString(),
+          if (taproot) (await bob.getPaymentCode(isSegwit: true)).toString(),
+        ]);
+        expect(bob.info.mainAddressType, AddressType.p2wpkh);
+      }
+    });
+
+    test("an unclaimed PayNym changes nothing", () async {
+      final account = await claimedAccount();
+      paynymRs.answer = () async => PaynymResponse(
+        account.copyWith(
+          codes: [PaynymCode(false, true, account.codes.single.code)],
+        ),
+        200,
+        "",
+      );
+      await bob.refresh();
+      expect(bob.info.mainAddressType, AddressType.p2tr);
+      expect(bob.info.isPaynymClaimed, isFalse);
+    });
+  });
+
+  test("contacts are paid on SegWit, even if they accept Taproot", () async {
+    PaymentCode code({required bool segwit, required bool taproot}) =>
+        PaymentCode.fromBip32Node(
+          aliceAccount,
+          networkType: bitcoindart.bitcoin,
+          shouldSetSegwitBit: segwit,
+          shouldSetTaprootBit: taproot,
+        );
+    DerivePathType typeFor(PaymentCode code) => paynymSendType(
+      code,
+      PaynymAccountLite(
+        "id",
+        "+alice",
+        code.toString(),
+        false,
+        taproot: code.isTaprootEnabled(),
+      ),
+    );
+    expect(typeFor(code(segwit: true, taproot: true)), DerivePathType.bip84);
+    expect(typeFor(code(segwit: true, taproot: false)), DerivePathType.bip84);
+    expect(typeFor(code(segwit: false, taproot: false)), DerivePathType.bip44);
+
+    Future<Address> next(DerivePathType type) async =>
+        bob.nextUnusedSendAddressFrom(
+          pCode: aliceCode,
+          derivePathType: type,
+          privateKeyNode: await bob.deriveNotificationBip32Node(),
+        );
+    // An unpaid Taproot address is not used up, a paid one is.
+    final taproot = await next(DerivePathType.bip86);
+    expect(taproot.value, startsWith("bc1p"));
+    final segwit = await next(DerivePathType.bip84);
+    expect(segwit.value, startsWith("bc1q"));
+    expect(segwit.derivationIndex, 0);
+    pay(1000, taproot.value);
+    expect((await next(DerivePathType.bip84)).derivationIndex, 1);
   });
 
   test("a refresh without news adds no addresses or stored codes", () async {

@@ -21,6 +21,7 @@ import '../../../models/isar/models/blockchain_data/v2/input_v2.dart';
 import '../../../models/isar/models/blockchain_data/v2/output_v2.dart';
 import '../../../models/isar/models/blockchain_data/v2/transaction_v2.dart';
 import '../../../models/isar/models/isar_models.dart';
+import '../../../models/paynym/paynym_account_lite.dart';
 import '../../../utilities/amount/amount.dart';
 import '../../../utilities/bip32_utils.dart';
 import '../../../utilities/bip47_utils.dart';
@@ -31,6 +32,7 @@ import '../../../utilities/my_paynym.dart';
 import '../../../utilities/paynym_is_api.dart';
 import '../../crypto_currency/crypto_currency.dart';
 import '../../crypto_currency/interfaces/paynym_currency_interface.dart';
+import '../../isar/models/wallet_info.dart';
 import '../../models/tx_data.dart';
 import '../intermediate/bip39_hd_wallet.dart';
 import '../supporting/owned_input_signatures.dart';
@@ -82,9 +84,19 @@ int comparePaynymNotificationUtxos(UTXO a, UTXO b) {
 void validatePaynymNotificationInputs(List<StandardInput> inputs) {
   if (inputs.first.derivePathType == DerivePathType.bip86) {
     throw PaynymSendException(
-      "A non-Taproot UTXO is required for a PayNym notification transaction.",
+      "Connecting needs a coin that is not on a Taproot address. Send one of "
+      "your coins to this wallet's own SegWit address, then connect again.",
     );
   }
+}
+
+/// The address type to pay [contact] on. A code that accepts Taproot normally
+/// accepts SegWit too, which blends in better.
+@visibleForTesting
+DerivePathType paynymSendType(PaymentCode code, PaynymAccountLite contact) {
+  if (code.isSegWitEnabled() || contact.segwit) return DerivePathType.bip84;
+  if (contact.taproot) return DerivePathType.bip86;
+  return DerivePathType.bip44;
 }
 
 mixin PaynymInterface<T extends PaynymCurrencyInterface>
@@ -100,6 +112,46 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
     scriptHash: cryptoCurrency.networkParams.p2shPrefix,
     wif: cryptoCurrency.networkParams.wifPrefix,
   );
+
+  /// Few wallets use Taproot, so it makes coins easy to tell apart, and a
+  /// Taproot coin cannot pay for a PayNym connection. Once the PayNym is
+  /// claimed, only the types that other PayNym wallets use are offered.
+  @override
+  Set<AddressType> get supportedAddressTypes => info.isPaynymClaimed
+      ? super.supportedAddressTypes.difference({AddressType.p2tr})
+      : super.supportedAddressTypes;
+
+  /// Makes this wallet receive and get change on SegWit addresses from now on,
+  /// because its PayNym is claimed. Its Taproot addresses are still watched
+  /// and their coins can still be spent. Returns false if it already did.
+  Future<bool> useSegwitForPaynym() async {
+    if (isViewOnly) return false;
+
+    final isNew =
+        !info.isPaynymClaimed || info.mainAddressType != AddressType.p2wpkh;
+    if (isNew) {
+      await info.updateMainAddressType(
+        newType: AddressType.p2wpkh,
+        isar: mainDB.isar,
+      );
+      await info.updateOtherData(
+        newEntries: {WalletInfoKeys.paynymClaimed: true},
+        isar: mainDB.isar,
+      );
+    }
+
+    final receiving = await getOrCreateCurrentReceivingAddress(
+      derivePathType: DerivePathType.bip84,
+    );
+    await info.updateReceivingAddress(
+      newAddress: receiving.value,
+      isar: mainDB.isar,
+    );
+    if (await getCurrentChangeAddress() == null) {
+      await generateNewChangeAddress();
+    }
+    return isNew;
+  }
 
   Future<bip32.BIP32> getBip47BaseNode() async =>
       _cachedBaseNode ??= (await _getRootNode()).derivePath(
@@ -328,12 +380,16 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
   /// The payment codes that follow, or are followed by, this wallet's PayNym.
   /// Empty if paynym.rs does not answer in time. Never throws: PayNyms work
   /// without paynym.rs, and so must the wallet.
+  ///
+  /// Also notices a PayNym that was claimed before this wallet was restored.
   Future<Set<String>> fetchPaynymContactCodes() async {
     try {
+      final myCodes = await getMyPaymentCodeStrings();
       final account = await findPaynymAccount(
         paynymIsApi,
-        await getMyPaymentCodeStrings(),
+        myCodes,
       ).timeout(paynymContactsTimeout);
+      _foundClaimedPaynym |= account?.isClaimedBy(myCodes) ?? false;
       return {
         for (final contact in [...?account?.followers, ...?account?.following])
           if (isPaymentCode(contact.code, networkType)) contact.code,
@@ -348,10 +404,20 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
     }
   }
 
+  bool _foundClaimedPaynym = false;
+
   /// The PayNym part of a refresh, after history and coins were fetched.
   /// [contactCodes] are used to recognise notification transactions that this
   /// seed sent from another device.
   Future<void> refreshPaynymPayments(Set<String> contactCodes) async {
+    if ((_foundClaimedPaynym || info.isPaynymClaimed) &&
+        await useSegwitForPaynym() &&
+        info.otherData[WalletInfoKeys.reuseAddress] != true) {
+      // Only the main address type was checked for used addresses.
+      await checkReceivingAddressForTransactions();
+      await checkChangeAddressForTransactions();
+    }
+
     if (contactCodes.isNotEmpty) {
       await checkForNotificationTransactionsTo(contactCodes);
     }
@@ -526,19 +592,10 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
       );
     } else {
       final myPrivateKeyNode = await deriveNotificationBip32Node();
-      final DerivePathType sendDeriveType;
-      if (txData.paynymAccountLite!.taproot) {
-        sendDeriveType = DerivePathType.bip86;
-      } else if (txData.paynymAccountLite!.segwit) {
-        sendDeriveType = DerivePathType.bip84;
-      } else {
-        sendDeriveType = DerivePathType.bip44;
-      }
-
       final sendToAddress = await nextUnusedSendAddressFrom(
         pCode: paymentCode,
         privateKeyNode: myPrivateKeyNode,
-        derivePathType: sendDeriveType,
+        derivePathType: paynymSendType(paymentCode, txData.paynymAccountLite!),
       );
 
       return prepareSend(
@@ -568,8 +625,23 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
     const maxCount = 2147483647;
 
     for (int i = startIndex; i < maxCount; i++) {
+      final address = await _generatePaynymSendAddress(
+        other: pCode,
+        index: i,
+        derivePathType: derivePathType,
+        mySendBip32Node: privateKeyNode,
+      );
+      final storedAddress = await mainDB.getAddress(walletId, address.value);
+      if (storedAddress == null) {
+        await mainDB.putAddress(address);
+      } else if (storedAddress.subType != AddressSubType.paynymSend) {
+        await mainDB.updateAddress(storedAddress, address);
+      }
+
+      // An index has one key for every address type, so it is also used if it
+      // was paid on another type.
       final keys = await lookupKey(pCode.toString());
-      final address = await mainDB
+      final sameIndex = await mainDB
           .getAddresses(walletId)
           .filter()
           .subTypeEqualTo(AddressSubType.paynymSend)
@@ -577,42 +649,16 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
           .anyOf<String, Address>(keys, (q, String e) => q.otherDataEqualTo(e))
           .and()
           .derivationIndexEqualTo(i)
-          .findFirst();
-
-      if (address != null) {
-        final count = await fetchTxCount(
-          addressScriptHash: cryptoCurrency.addressToScriptHash(
-            address: address.value,
+          .findAll();
+      final counts = await Future.wait([
+        for (final value in {address.value, ...sameIndex.map((e) => e.value)})
+          fetchTxCount(
+            addressScriptHash: cryptoCurrency.addressToScriptHash(
+              address: value,
+            ),
           ),
-        );
-        // return address if unused, otherwise continue to next index
-        if (count == 0) {
-          return address;
-        }
-      } else {
-        final address = await _generatePaynymSendAddress(
-          other: pCode,
-          index: i,
-          derivePathType: derivePathType,
-          mySendBip32Node: privateKeyNode,
-        );
-
-        final storedAddress = await mainDB.getAddress(walletId, address.value);
-        if (storedAddress == null) {
-          await mainDB.putAddress(address);
-        } else {
-          await mainDB.updateAddress(storedAddress, address);
-        }
-        final count = await fetchTxCount(
-          addressScriptHash: cryptoCurrency.addressToScriptHash(
-            address: address.value,
-          ),
-        );
-        // return address if unused, otherwise continue to next index
-        if (count == 0) {
-          return address;
-        }
-      }
+      ]);
+      if (counts.every((e) => e == 0)) return address;
     }
 
     throw PaynymSendException("Exhausted unused send addresses!");
