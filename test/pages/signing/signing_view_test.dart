@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:bip47/bip47.dart';
 import 'package:coinlib_flutter/coinlib_flutter.dart' as coinlib;
 import 'package:bip39/bip39.dart' as bip39;
@@ -8,15 +10,24 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:platform/platform.dart' as platform;
 import 'package:stackwallet/models/isar/models/isar_models.dart';
 import 'package:stackwallet/models/isar/stack_theme.dart';
+import 'package:stackwallet/models/paynym/paynym_account.dart';
+import 'package:stackwallet/models/paynym/paynym_account_lite.dart';
+import 'package:stackwallet/models/paynym/paynym_code.dart';
+import 'package:stackwallet/models/paynym/paynym_response.dart';
+import 'package:stackwallet/pages/paynym/subwidgets/paynym_bot.dart';
 import 'package:stackwallet/pages/signing/signing_view.dart';
+import 'package:stackwallet/providers/global/paynym_api_provider.dart';
 import 'package:stackwallet/providers/global/wallets_provider.dart';
+import 'package:stackwallet/providers/wallet/my_paynym_account_state_provider.dart';
 import 'package:stackwallet/services/wallets.dart';
 import 'package:stackwallet/themes/stack_colors.dart';
 import 'package:stackwallet/themes/theme_providers.dart';
+import 'package:stackwallet/utilities/paynym_is_api.dart';
 import 'package:stackwallet/utilities/signed_message.dart';
 import 'package:stackwallet/utilities/util.dart';
 import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
 import 'package:stackwallet/wallets/isar/models/wallet_info.dart';
+import 'package:stackwallet/wallets/isar/providers/wallet_info_provider.dart';
 import 'package:stackwallet/wallets/wallet/impl/bitcoin_wallet.dart';
 import 'package:stackwallet/wallets/wallet/wallet.dart';
 
@@ -31,21 +42,44 @@ const _paymentCode =
     "nBc3WSyJHhUrw8KhprKnn9eDznYGieTzFcwQRya4GA";
 const _notificationAddress = "1JDdmqFLhpzcUwPeinhJbUPw4Co3aWLyzW";
 
+const _walletId = "alice";
+
+WalletInfo _info({String? nickname}) => WalletInfo.createNew(
+  coin: Bitcoin(CryptoCurrencyNetwork.main),
+  name: "Alice",
+  walletIdOverride: _walletId,
+  otherDataJsonString: jsonEncode({
+    WalletInfoKeys.paynymNicknames: {_notificationAddress: ?nickname},
+  }),
+);
+
+/// paynym.rs with one PayNym, or none if [account] is null.
+class _PaynymRs extends PaynymIsApi {
+  PaynymAccount? account;
+  int status = 404;
+  final looked = <String>[];
+
+  @override
+  Future<PaynymResponse<PaynymAccount>> nym(
+    String code, [
+    bool compact = false,
+  ]) async {
+    looked.add(code);
+    return PaynymResponse(account, account == null ? status : 200, "");
+  }
+}
+
 class _Wallet extends BitcoinWallet {
   _Wallet() : super(CryptoCurrencyNetwork.main);
 
   @override
-  String get walletId => "alice";
+  String get walletId => _walletId;
 
   @override
   bool get isViewOnly => false;
 
   @override
-  WalletInfo get info => WalletInfo.createNew(
-    coin: cryptoCurrency,
-    name: "Alice",
-    walletIdOverride: walletId,
-  );
+  WalletInfo get info => _info();
 
   @override
   Future<String> getMnemonic() async => _seed;
@@ -78,11 +112,14 @@ class _Wallets extends Fake implements Wallets {
 
 void main() {
   String? clipboard;
+  late _PaynymRs paynymRs;
 
   setUpAll(() => coinlib.loadCoinlib());
 
   setUp(() {
     clipboard = null;
+    // Not cached, unlike "not found".
+    paynymRs = _PaynymRs()..status = -1;
     final previous = Util.layoutPlatform;
     Util.layoutPlatform = platform.FakePlatform(operatingSystem: "android");
     addTearDown(() => Util.layoutPlatform = previous);
@@ -98,7 +135,11 @@ void main() {
     }
   }
 
-  Future<void> open(WidgetTester tester) async {
+  Future<void> open(
+    WidgetTester tester, {
+    PaynymAccount? me,
+    String? nickname,
+  }) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -119,6 +160,11 @@ void main() {
         overrides: [
           pWallets.overrideWithValue(_Wallets()),
           themeProvider.overrideWithValue(StateController(theme)),
+          paynymAPIProvider.overrideWithValue(paynymRs),
+          pWalletInfo(_walletId).overrideWithValue(_info(nickname: nickname)),
+          myPaynymAccountStateProvider.overrideWithProvider(
+            StateProvider((ref) => me),
+          ),
         ],
         child: MaterialApp(
           theme: ThemeData(
@@ -137,8 +183,12 @@ void main() {
         DateTime.now().isBefore(deadline));
   }
 
-  Future<void> openVerify(WidgetTester tester) async {
-    await open(tester);
+  Future<void> openVerify(
+    WidgetTester tester, {
+    PaynymAccount? me,
+    String? nickname,
+  }) async {
+    await open(tester, me: me, nickname: nickname);
     // The tab draws its title twice, to fade between two colours.
     await tester.tap(find.text("Verify message").last, warnIfMissed: false);
     await settle(tester);
@@ -192,6 +242,58 @@ void main() {
     expect(find.text("Verification succeeded"), findsOneWidget);
     expect(find.textContaining(_paymentCode), findsOneWidget);
     expect(find.textContaining(_notificationAddress), findsWidgets);
+    expect(find.byType(PayNymBot), findsNothing);
+  });
+
+  group("the signer is shown with their PayNym", () {
+    PaynymAccount account(String name, List<PaynymAccountLite> following) =>
+        PaynymAccount(
+          name,
+          "+$name",
+          true,
+          [PaynymCode(true, false, name == "alice" ? _paymentCode : "PM8Tme")],
+          const [],
+          following,
+        );
+
+    Future<void> verify(WidgetTester tester) async {
+      await tester.enterText(
+        find.byType(TextField),
+        signedByAlice("Hello from +alice"),
+      );
+      await tester.pump();
+      await tapButton(tester, "Verify");
+      expect(find.text("Verification succeeded"), findsOneWidget);
+      expect(find.byType(PayNymBot), findsOneWidget);
+      expect(find.textContaining(_paymentCode), findsOneWidget);
+    }
+
+    testWidgets("when followed, without asking paynym.rs", (tester) async {
+      await openVerify(
+        tester,
+        me: account("bob", [
+          PaynymAccountLite("alice", "+alice", _paymentCode, true),
+        ]),
+      );
+      await verify(tester);
+      expect(find.text("+alice"), findsOneWidget);
+      expect(paynymRs.looked, isEmpty);
+    });
+
+    testWidgets("when it is this wallet itself", (tester) async {
+      await openVerify(tester, me: account("alice", []));
+      await verify(tester);
+      expect(find.text("+alice"), findsOneWidget);
+    });
+
+    testWidgets("and with their nickname", (tester) async {
+      paynymRs.account = account("alice", []);
+      await openVerify(tester, nickname: "Ally");
+      await verify(tester);
+      expect(find.text("Ally"), findsOneWidget);
+      expect(find.text("+alice"), findsOneWidget);
+      expect(paynymRs.looked, [_paymentCode]);
+    });
   });
 
   for (final (what, change) in [

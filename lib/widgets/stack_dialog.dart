@@ -52,9 +52,9 @@ class StackDialogBase extends StatelessWidget {
                     borderRadius: BorderRadius.circular(20),
                     child: Container(
                       decoration: BoxDecoration(
-                        color: Theme.of(
-                          context,
-                        ).extension<StackColors>()!.popupBG,
+                        color: Theme.of(context)
+                            .extension<StackColors>()!
+                            .popupBG,
                         borderRadius: BorderRadius.circular(20),
                       ),
                       child: Padding(padding: padding, child: child),
@@ -154,6 +154,7 @@ class StackOkDialog extends StatelessWidget {
     this.icon,
     required this.title,
     this.message,
+    this.content,
     this.desktopPopRootNavigator = false,
     this.maxWidth,
   });
@@ -166,6 +167,9 @@ class StackOkDialog extends StatelessWidget {
 
   final String title;
   final String? message;
+
+  /// Shown between [title] and [message].
+  final Widget? content;
   final double? maxWidth;
 
   @override
@@ -186,6 +190,13 @@ class StackOkDialog extends StatelessWidget {
               ],
             ),
           ),
+          if (content != null)
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: maxWidth ?? double.infinity,
+              ),
+              child: content,
+            ),
           if (message != null) const SizedBox(height: 8),
           if (message != null)
             ConstrainedBox(
@@ -224,9 +235,8 @@ class StackOkDialog extends StatelessWidget {
                               Navigator.of(context, rootNavigator: true).pop();
                             } else {
                               int count = 0;
-                              Navigator.of(
-                                context,
-                              ).popUntil((_) => count++ >= 2);
+                              Navigator.of(context)
+                                  .popUntil((_) => count++ >= 2);
                               // onOkPressed?.call("OK");
                             }
                           },

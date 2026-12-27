@@ -200,6 +200,20 @@ String paynymContactKey(String code) => _contactKeys[code] ??=
 
 final Map<String, String> _contactKeys = {};
 
+/// The PayNym among those that [me] is, is [connections] with, follows or is
+/// followed by whose notification address is [address].
+PaynymAccountLite? knownPaynymAt(
+  String address, {
+  PaynymAccount? me,
+  Iterable<PaynymAccountLite> connections = const [],
+}) => [
+  if (me != null && me.nymID != kOfflinePaynymId && me.codes.isNotEmpty)
+    _lite(me.nymID, me.nymName, me.primaryPaymentCode.code),
+  ...connections,
+  ...?me?.following,
+  ...?me?.followers,
+].firstWhereOrNull((e) => e.hasPaynym && paynymContactKey(e.code) == address);
+
 /// Whether [message] could be an Auth47 challenge or a paynym.rs login token.
 /// The notification key signs those too, so someone who asks for a signature
 /// of one could log in with it. A token is a single word.

@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../models/paynym/paynym_account_lite.dart';
 import '../../../providers/global/wallets_provider.dart';
+import '../../../providers/wallet/my_paynym_account_state_provider.dart';
 import '../../../themes/stack_colors.dart';
 import '../../../utilities/constants.dart';
 import '../../../utilities/if_not_already.dart';
+import '../../../utilities/my_paynym.dart';
 import '../../../utilities/show_loading.dart';
 import '../../../utilities/signed_message.dart';
 import '../../../utilities/text_styles.dart';
@@ -16,6 +19,7 @@ import '../../../widgets/desktop/primary_button.dart';
 import '../../../widgets/stack_dialog.dart';
 import '../../../widgets/textfields/adaptive_text_field.dart';
 import '../signing_view.dart';
+import 'signer_paynym.dart';
 
 final class _VerifyState {
   final String address, message, signature;
@@ -70,6 +74,19 @@ final class _VerifyState {
   @override
   String toString() =>
       "_VerifyState(address: $address, message: $message, signature: $signature)";
+}
+
+/// Who signed a message: an address, and the payment code it belongs to if
+/// that is known.
+final class _Signer {
+  _Signer(this.address, {this.code, this.paynym});
+
+  final String address;
+  final String? code;
+  final PaynymAccountLite? paynym;
+
+  String get text =>
+      code == null ? address : "the payment code $code ($address)";
 }
 
 final _pVerifyState = StateProvider.autoDispose((ref) {
@@ -137,8 +154,15 @@ class _VerifyMessageFormState extends ConsumerState<VerifyMessageForm> {
               title: signer != null
                   ? "Verification succeeded"
                   : "Verification failed",
+              content: signer?.code == null
+                  ? null
+                  : SignerPaynym(
+                      walletId: widget.walletId,
+                      paymentCode: signer!.code!,
+                      known: signer.paynym,
+                    ),
               message: signer != null
-                  ? "This message was signed by $signer.\n\n"
+                  ? "This message was signed by ${signer.text}.\n\n"
                         "Check that this is who you expect."
                   : "The signature does not match this message and "
                         "${signed.address}.",
@@ -152,7 +176,7 @@ class _VerifyMessageFormState extends ConsumerState<VerifyMessageForm> {
   }
 
   /// Who signed [signed], or null if the signature is not valid.
-  Future<String?> _findSigner(SignedMessage signed) async {
+  Future<_Signer?> _findSigner(SignedMessage signed) async {
     final wallet = ref.read(pWallets).getWallet(widget.walletId);
     for (final message in signed.messageCandidates) {
       final bool verified;
@@ -167,15 +191,29 @@ class _VerifyMessageFormState extends ConsumerState<VerifyMessageForm> {
         return null;
       }
       if (verified) {
-        final code = wallet is PaynymInterface
-            ? await wallet.findPaymentCodeOf(signed.address)
-            : null;
-        return code == null
-            ? signed.address
-            : "the payment code $code (${signed.address})";
+        return wallet is PaynymInterface
+            ? await _findPaynym(signed.address, wallet)
+            : _Signer(signed.address);
       }
     }
     return null;
+  }
+
+  /// The payment code and PayNym behind [signer], an address or payment code.
+  Future<_Signer> _findPaynym(String signer, PaynymInterface wallet) async {
+    final address = notificationAddressOf(signer, wallet.networkType);
+    final paynym = knownPaynymAt(
+      address ?? signer,
+      me: ref.read(myPaynymAccountStateProvider),
+      connections: ref.read(myPaynymConnectionsProvider) ?? const [],
+    );
+    return _Signer(
+      address ?? signer,
+      code: address != null
+          ? signer
+          : paynym?.code ?? await wallet.findPaymentCodeOf(signer),
+      paynym: paynym,
+    );
   }
 
   @override
