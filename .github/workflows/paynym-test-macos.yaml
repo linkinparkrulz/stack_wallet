@@ -4,8 +4,8 @@ name: PayNym macOS test build
 on:
   push:
     branches: [paynym-test-build]
-    # These only change how a finished app is signed and packed.
-    paths-ignore: ['.github/**', 'scripts/macos_test/**']
+    # This only changes how a finished app is signed and packed.
+    paths-ignore: ['scripts/macos_test/**']
   workflow_dispatch:
 
 permissions:
