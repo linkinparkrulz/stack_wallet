@@ -3,9 +3,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:stackwallet/models/paynym/paynym_account.dart';
 import 'package:stackwallet/models/paynym/paynym_account_lite.dart';
 import 'package:stackwallet/models/paynym/paynym_code.dart';
+import 'package:stackwallet/models/paynym/paynym_follow.dart';
 import 'package:stackwallet/models/paynym/paynym_response.dart';
 import 'package:stackwallet/utilities/my_paynym.dart';
 import 'package:stackwallet/utilities/paynym_is_api.dart';
+import 'package:stackwallet/wallets/wallet/wallet_mixin_interfaces/paynym_interface.dart';
 
 class _FakeApi extends PaynymIsApi {
   _FakeApi(this.accounts, {this.statusCode = 404});
@@ -30,6 +32,34 @@ class _FakeApi extends PaynymIsApi {
 
 PaynymAccount _account(String id, List<PaynymCode> codes) =>
     PaynymAccount(id, "+$id", true, codes, const [], const []);
+
+/// Answers [followAnswers] in turn to follow requests.
+class _FollowApi extends _FakeApi {
+  _FollowApi(super.accounts, this.followAnswers, {super.statusCode});
+
+  final List<int> followAnswers;
+  final List<(String, String, String)> requests = [];
+
+  @override
+  Future<PaynymResponse<String>> token(String code) async =>
+      PaynymResponse("token${requests.length} of $code", 200, "");
+
+  @override
+  Future<PaynymResponse<PaynymFollow>> follow(
+    String token,
+    String signature,
+    String target,
+  ) async {
+    requests.add((token, signature, target));
+    return PaynymResponse(null, followAnswers.removeAt(0), "");
+  }
+}
+
+class _Wallet extends Fake implements PaynymInterface {
+  @override
+  Future<String> signStringWithNotificationKey(String data) async =>
+      "signed $data";
+}
 
 void main() {
   const v1 = "PM8Tv1";
@@ -195,6 +225,58 @@ void main() {
       expect(contact.hasPaynym, isFalse);
       expect(contact.nymName, kUnnamedPaymentCode);
       expect(PaynymAccountLite("n1", "+bob", code, false).hasPaynym, isTrue);
+    });
+  });
+
+  group('setFollowing', () {
+    final me = _account("me", [
+      PaynymCode(false, false, v1),
+      PaynymCode(true, true, segwit),
+    ]);
+    final alice = _account("alice", [PaynymCode(true, false, "PM8Talice")]);
+
+    test(
+      'signs again with a new token when the signature is refused',
+      () async {
+        final api = _FollowApi({"PM8Talice": alice}, [401, 200]);
+        final followed = await setFollowing(
+          api,
+          _Wallet(),
+          me,
+          "PM8Talice",
+          follow: true,
+        );
+        expect(followed!.nymName, "+alice");
+        // With the claimed code, which is not the first.
+        expect(api.requests, [
+          for (final i in [0, 1])
+            ("token$i of $segwit", "signed token$i of $segwit", "PM8Talice"),
+        ]);
+        final after = me.withFollowing(followed, follow: true);
+        expect(isFollowing(after, "PM8Talice"), isTrue);
+        expect(isFollowing(me, "PM8Talice"), isFalse);
+        expect(
+          isFollowing(
+            after.withFollowing(followed, follow: false),
+            "PM8Talice",
+          ),
+          isFalse,
+        );
+      },
+    );
+
+    test('is null without a PayNym and throws when it failed', () async {
+      Future<Object?> follow(_FollowApi api) =>
+          setFollowing(api, _Wallet(), me, "PM8Talice", follow: true);
+      expect(await follow(_FollowApi({}, [])), isNull);
+      await expectLater(
+        follow(_FollowApi({}, [], statusCode: -1)),
+        throwsException,
+      );
+      await expectLater(
+        follow(_FollowApi({"PM8Talice": alice}, [500])),
+        throwsException,
+      );
     });
   });
 }

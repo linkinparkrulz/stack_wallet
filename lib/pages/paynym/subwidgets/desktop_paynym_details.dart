@@ -24,6 +24,7 @@ import '../../../providers/global/wallets_provider.dart';
 import '../../../providers/wallet/my_paynym_account_state_provider.dart';
 import '../../../themes/stack_colors.dart';
 import '../../../utilities/assets.dart';
+import '../../../utilities/my_paynym.dart';
 import '../../../utilities/text_styles.dart';
 import '../../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../../wallets/models/tx_data.dart';
@@ -39,6 +40,7 @@ import '../../../widgets/rounded_white_container.dart';
 import '../../send_view/confirm_transaction_view.dart';
 import '../dialogs/confirm_paynym_connect_dialog.dart';
 import '../dialogs/paynym_connect_problem.dart';
+import 'paynym_account_list.dart';
 import 'paynym_bot.dart';
 import 'paynym_contact_name.dart';
 
@@ -61,6 +63,7 @@ class _PaynymDetailsPopupState extends ConsumerState<DesktopPaynymDetails> {
   bool _showInsufficientFundsInfo = false;
 
   Future<void> _onConnectPressed() async {
+    final container = ProviderScope.containerOf(context, listen: false);
     bool canPop = false;
     unawaited(
       showDialog<void>(
@@ -120,18 +123,27 @@ class _PaynymDetailsPopupState extends ConsumerState<DesktopPaynymDetails> {
       // close loading
       Navigator.of(context, rootNavigator: true).pop();
 
+      final willFollow =
+          widget.accountLite.hasPaynym &&
+          !isFollowing(
+            ref.read(myPaynymAccountStateProvider),
+            widget.accountLite.code,
+          );
+      final nymName =
+          ref.read(
+            pPaynymNickname((
+              walletId: widget.walletId,
+              code: widget.accountLite.code,
+            )),
+          ) ??
+          widget.accountLite.nymName;
+
       // show info pop up
       await showDialog<void>(
         context: context,
         builder: (context) => ConfirmPaynymConnectDialog(
-          nymName:
-              ref.read(
-                pPaynymNickname((
-                  walletId: widget.walletId,
-                  code: widget.accountLite.code,
-                )),
-              ) ??
-              widget.accountLite.nymName,
+          willFollow: willFollow,
+          nymName: nymName,
           locale: ref.read(localeServiceChangeNotifierProvider).locale,
           onConfirmPressed: () {
             Navigator.of(context, rootNavigator: true).pop();
@@ -145,9 +157,13 @@ class _PaynymDetailsPopupState extends ConsumerState<DesktopPaynymDetails> {
                     walletId: widget.walletId,
                     isPaynymNotificationTransaction: true,
                     txData: preparedTx,
-                    onSuccess: () {
-                      // do nothing extra
-                    },
+                    onSuccess: () => unawaited(
+                      onPaynymConnected(
+                        container,
+                        widget.walletId,
+                        widget.accountLite.code,
+                      ),
+                    ),
                     onSuccessInsteadOfRouteOnSuccess: () {
                       popToPaynymHome(
                         Navigator.of(context, rootNavigator: true),

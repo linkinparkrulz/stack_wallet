@@ -38,6 +38,17 @@ class PaynymAccount {
   List<String> missingCodes(Iterable<String> myCodes) =>
       myCodes.where((c) => codes.every((e) => e.code != c)).toList();
 
+  /// This account once it follows [paynym], or no longer does.
+  PaynymAccount withFollowing(
+    PaynymAccountLite paynym, {
+    required bool follow,
+  }) => copyWith(
+    following: [
+      ...following.where((e) => e.nymId != paynym.nymId),
+      if (follow) paynym,
+    ],
+  );
+
   PaynymAccount(
     this.nymID,
     this.nymName,

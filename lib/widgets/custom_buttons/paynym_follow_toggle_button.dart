@@ -15,7 +15,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/svg.dart';
 
 import '../../models/paynym/paynym_account_lite.dart';
-import '../../models/paynym/paynym_response.dart';
 import '../../notifications/show_flush_bar.dart';
 import '../../providers/global/paynym_api_provider.dart';
 import '../../providers/global/wallets_provider.dart';
@@ -23,6 +22,7 @@ import '../../providers/wallet/my_paynym_account_state_provider.dart';
 import '../../themes/stack_colors.dart';
 import '../../utilities/assets.dart';
 import '../../utilities/logger.dart';
+import '../../utilities/my_paynym.dart';
 import '../../utilities/util.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/paynym_interface.dart';
 import '../desktop/primary_button.dart';
@@ -54,291 +54,86 @@ class _PaynymFollowToggleButtonState
     extends ConsumerState<PaynymFollowToggleButton> {
   final isDesktop = Util.isDesktop;
 
-  /// paynym.rs issues tokens for a claimed code of the account, which may be
-  /// the segwit or taproot code rather than the v1 code.
-  Future<String> _myClaimedCode(PaynymInterface wallet) async {
-    final claimed = ref
-        .read(myPaynymAccountStateProvider.state)
-        .state
-        ?.codes
-        .where((e) => e.claimed)
-        .firstOrNull;
-    return claimed?.code ??
-        (await wallet.getPaymentCode(isSegwit: false)).toString();
-  }
-
-  Future<bool> _follow() async {
-    bool loadingPopped = false;
-    unawaited(
-      showDialog<void>(
-        context: context,
-        builder: (context) => const LoadingIndicator(width: 200),
-      ).then((_) => loadingPopped = true),
-    );
-
-    // get wallet to access paynym calls
-    final wallet =
-        ref.read(pWallets).getWallet(widget.walletId) as PaynymInterface;
-
-    final followedAccount = await ref
-        .read(paynymAPIProvider)
-        .nym(widget.paymentCodeStringToFollow, true);
-
-    final myPCode = await _myClaimedCode(wallet);
-
-    PaynymResponse<String> token = await ref
-        .read(paynymAPIProvider)
-        .token(myPCode);
-
-    // sign token with notification private key
-    String signature = await wallet.signStringWithNotificationKey(token.value!);
-
-    var result = await ref
-        .read(paynymAPIProvider)
-        .follow(
-          token.value!,
-          signature,
-          followedAccount.value!.primaryPaymentCode.code,
-        );
-
-    int i = 0;
-    for (
-      ;
-      i < 10 && result.statusCode == 401; //"401 Unauthorized - Bad signature";
-      i++
-    ) {
-      token = await ref.read(paynymAPIProvider).token(myPCode);
-
-      // sign token with notification private key
-      signature = await wallet.signStringWithNotificationKey(token.value!);
-
-      result = await ref
-          .read(paynymAPIProvider)
-          .follow(
-            token.value!,
-            signature,
-            followedAccount.value!.primaryPaymentCode.code,
-          );
-      await Future<void>.delayed(const Duration(milliseconds: 200));
-
-      Logging.instance.d("PayNym follow result: $result");
-    }
-
-    Logging.instance.d("Follow result: $result on try $i");
-
-    final followSuccess =
-        result.statusCode == 200 ||
-        result.value?.following == followedAccount.value?.nymID;
-
-    if (followSuccess && followedAccount.value != null) {
-      if (!loadingPopped && mounted) {
-        Navigator.of(context, rootNavigator: isDesktop).pop();
-      }
-
-      if (mounted) {
-        unawaited(
-          showFloatingFlushBar(
-            type: FlushBarType.success,
-            message: "You are following ${followedAccount.value!.nymName}",
-            context: context,
-          ),
-        );
-      }
-
-      final myAccount = ref.read(myPaynymAccountStateProvider.state).state!;
-
-      myAccount.following.add(
-        PaynymAccountLite(
-          followedAccount.value!.nymID,
-          followedAccount.value!.nymName,
-          followedAccount.value!.primaryPaymentCode.code,
-          followedAccount.value!.segwit,
-          taproot: PaynymAccountLite.inferTaproot(
-            followedAccount.value!.primaryPaymentCode.code,
-          ),
-        ),
-      );
-
-      ref.read(myPaynymAccountStateProvider.state).state = myAccount.copyWith();
-
-      setState(() {
-        isFollowing = true;
-      });
-
-      return true;
-    } else {
-      if (!loadingPopped && mounted) {
-        Navigator.of(context, rootNavigator: isDesktop).pop();
-      }
-
-      if (mounted) {
-        unawaited(
-          showFloatingFlushBar(
-            type: FlushBarType.warning,
-            message:
-                "Failed to follow ${followedAccount.value?.nymName ?? "PayNym"}",
-            context: context,
-          ),
-        );
-      }
-
-      return false;
-    }
-  }
-
-  Future<bool> _unfollow() async {
-    bool loadingPopped = false;
-    unawaited(
-      showDialog<void>(
-        context: context,
-        builder: (context) => const LoadingIndicator(width: 200),
-      ).then((_) => loadingPopped = true),
-    );
-
-    final wallet =
-        ref.read(pWallets).getWallet(widget.walletId) as PaynymInterface;
-
-    final followedAccount = await ref
-        .read(paynymAPIProvider)
-        .nym(widget.paymentCodeStringToFollow, true);
-
-    final myPCode = await _myClaimedCode(wallet);
-
-    PaynymResponse<String> token = await ref
-        .read(paynymAPIProvider)
-        .token(myPCode);
-
-    // sign token with notification private key
-    String signature = await wallet.signStringWithNotificationKey(token.value!);
-
-    var result = await ref
-        .read(paynymAPIProvider)
-        .unfollow(
-          token.value!,
-          signature,
-          followedAccount.value!.primaryPaymentCode.code,
-        );
-
-    int i = 0;
-    for (
-      ;
-      i < 10 && result.statusCode == 401; //"401 Unauthorized - Bad signature";
-      i++
-    ) {
-      token = await ref.read(paynymAPIProvider).token(myPCode);
-
-      // sign token with notification private key
-      signature = await wallet.signStringWithNotificationKey(token.value!);
-
-      result = await ref
-          .read(paynymAPIProvider)
-          .unfollow(
-            token.value!,
-            signature,
-            followedAccount.value!.primaryPaymentCode.code,
-          );
-      await Future<void>.delayed(const Duration(milliseconds: 200));
-      Logging.instance.d("PayNym unfollow result: $result");
-    }
-
-    Logging.instance.d("Unfollow result: $result on try $i");
-
-    final unfollowSuccess =
-        result.statusCode == 200 ||
-        result.value?.unfollowing == followedAccount.value?.nymID;
-
-    if (unfollowSuccess && followedAccount.value != null) {
-      if (!loadingPopped && mounted) {
-        Navigator.of(context, rootNavigator: isDesktop).pop();
-      }
-
-      if (mounted) {
-        unawaited(
-          showFloatingFlushBar(
-            type: FlushBarType.success,
-            message: "You have unfollowed ${followedAccount.value!.nymName}",
-            context: context,
-          ),
-        );
-      }
-
-      final myAccount = ref.read(myPaynymAccountStateProvider.state).state!;
-
-      myAccount.following.removeWhere(
-        (e) => e.nymId == followedAccount.value!.nymID,
-      );
-
-      ref.read(myPaynymAccountStateProvider.state).state = myAccount.copyWith();
-
-      setState(() {
-        isFollowing = false;
-      });
-
-      return true;
-    } else {
-      if (!loadingPopped && mounted) {
-        Navigator.of(context, rootNavigator: isDesktop).pop();
-      }
-
-      if (mounted) {
-        unawaited(
-          showFloatingFlushBar(
-            type: FlushBarType.warning,
-            message:
-                "Failed to unfollow ${followedAccount.value?.nymName ?? "PayNym"}",
-            context: context,
-          ),
-        );
-      }
-
-      return false;
-    }
-  }
-
   bool _lock = false;
-  late bool isFollowing;
 
   Future<void> _onPressed() async {
-    if (!_lock) {
-      _lock = true;
-      if (isFollowing) {
-        await _unfollow();
-      } else {
-        await _follow();
+    if (_lock) return;
+    _lock = true;
+    final code = widget.paymentCodeStringToFollow;
+    final api = ref.read(paynymAPIProvider);
+    final wallet =
+        ref.read(pWallets).getWallet(widget.walletId) as PaynymInterface;
+    final myAccount = ref.read(myPaynymAccountStateProvider.state);
+    final follow = !isFollowing(myAccount.state, code);
+
+    bool loadingPopped = false;
+    unawaited(
+      showDialog<void>(
+        context: context,
+        builder: (context) => const LoadingIndicator(width: 200),
+      ).then((_) => loadingPopped = true),
+    );
+
+    PaynymAccountLite? changed;
+    try {
+      changed = await setFollowing(
+        api,
+        wallet,
+        myAccount.state,
+        code,
+        follow: follow,
+      );
+      if (changed != null) {
+        myAccount.state = myAccount.state?.withFollowing(
+          changed,
+          follow: follow,
+        );
       }
+    } catch (e, s) {
+      Logging.instance.w("PayNym follow: $follow", error: e, stackTrace: s);
+    } finally {
       _lock = false;
     }
-  }
 
-  @override
-  void initState() {
-    isFollowing = ref
-        .read(myPaynymAccountStateProvider.state)
-        .state!
-        .following
-        .where((e) => e.code == widget.paymentCodeStringToFollow)
-        .isNotEmpty;
-    super.initState();
+    if (!mounted) return;
+    if (!loadingPopped) {
+      Navigator.of(context, rootNavigator: isDesktop).pop();
+    }
+    unawaited(
+      showFloatingFlushBar(
+        type: changed != null ? FlushBarType.success : FlushBarType.warning,
+        message: changed == null
+            ? "Failed to ${follow ? "follow" : "unfollow"} this PayNym"
+            : follow
+            ? "You are following ${changed.nymName}"
+            : "You have unfollowed ${changed.nymName}",
+        context: context,
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final following = isFollowing(
+      ref.watch(myPaynymAccountStateProvider),
+      widget.paymentCodeStringToFollow,
+    );
     switch (widget.style) {
       case PaynymFollowToggleButtonStyle.primary:
         return PrimaryButton(
           width: isDesktop ? 120 : 100,
           buttonHeight: isDesktop ? ButtonHeight.s : ButtonHeight.xl,
-          label: isFollowing ? "Unfollow" : "Follow",
+          label: following ? "Unfollow" : "Follow",
           onPressed: kDisableFollowing ? null : _onPressed,
         );
 
       case PaynymFollowToggleButtonStyle.detailsPopup:
         return SecondaryButton(
-          label: isFollowing ? "Unfollow" : "Follow",
+          label: following ? "Unfollow" : "Follow",
           buttonHeight: ButtonHeight.xl,
           iconSpacing: 8,
           icon: SvgPicture.asset(
-            isFollowing ? Assets.svg.userMinus : Assets.svg.userPlus,
+            following ? Assets.svg.userMinus : Assets.svg.userPlus,
             width: 16,
             height: 16,
             color: Theme.of(context)
@@ -350,10 +145,10 @@ class _PaynymFollowToggleButtonState
 
       case PaynymFollowToggleButtonStyle.detailsDesktop:
         return SecondaryButton(
-          label: isFollowing ? "Unfollow" : "Follow",
+          label: following ? "Unfollow" : "Follow",
           buttonHeight: ButtonHeight.s,
           icon: SvgPicture.asset(
-            isFollowing ? Assets.svg.userMinus : Assets.svg.userPlus,
+            following ? Assets.svg.userMinus : Assets.svg.userPlus,
             width: 16,
             height: 16,
             color: Theme.of(context)

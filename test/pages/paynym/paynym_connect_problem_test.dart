@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:bip47/bip47.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,11 +12,16 @@ import 'package:stackwallet/models/isar/stack_theme.dart';
 import 'package:stackwallet/models/paymint/fee_object_model.dart';
 import 'package:stackwallet/models/paynym/paynym_account.dart';
 import 'package:stackwallet/models/paynym/paynym_account_lite.dart';
+import 'package:stackwallet/models/paynym/paynym_code.dart';
+import 'package:stackwallet/models/paynym/paynym_follow.dart';
+import 'package:stackwallet/models/paynym/paynym_response.dart';
+import 'package:stackwallet/models/paynym/paynym_unfollow.dart';
 import 'package:stackwallet/pages/paynym/dialogs/paynym_details_popup.dart';
 import 'package:stackwallet/pages/paynym/paynym_home_view.dart';
 import 'package:stackwallet/pages/paynym/subwidgets/desktop_paynym_details.dart';
 import 'package:stackwallet/pages/send_view/confirm_transaction_view.dart';
 import 'package:stackwallet/pages_desktop_specific/desktop_home_view.dart';
+import 'package:stackwallet/providers/global/paynym_api_provider.dart';
 import 'package:stackwallet/providers/global/prefs_provider.dart';
 import 'package:stackwallet/providers/global/wallets_provider.dart';
 import 'package:stackwallet/providers/wallet/my_paynym_account_state_provider.dart';
@@ -26,6 +32,8 @@ import 'package:stackwallet/themes/theme_providers.dart';
 import 'package:stackwallet/utilities/amount/amount.dart';
 import 'package:stackwallet/utilities/amount/amount_formatter.dart';
 import 'package:stackwallet/utilities/amount/amount_unit.dart';
+import 'package:stackwallet/utilities/my_paynym.dart';
+import 'package:stackwallet/utilities/paynym_is_api.dart';
 import 'package:stackwallet/utilities/stack_file_system.dart';
 import 'package:stackwallet/utilities/util.dart';
 import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
@@ -45,7 +53,7 @@ Amount _amount(int sats) =>
     Amount(rawValue: BigInt.from(sats), fractionDigits: 8);
 
 class _Wallet extends Fake implements PaynymInterface {
-  Object connectError = PaynymTaprootCoinsException();
+  Object? connectError = PaynymTaprootCoinsException();
   Object? moveError;
 
   @override
@@ -85,7 +93,29 @@ class _Wallet extends Fake implements PaynymInterface {
     required String targetPaymentCodeString,
     int additionalOutputs = 0,
     List<UTXO>? utxos,
-  }) async => throw connectError;
+  }) async => connectError != null
+      ? throw connectError!
+      : TxData(
+          note: "PayNym connect",
+          fee: _amount(500),
+          vSize: 100,
+          recipients: [
+            TxRecipient(
+              address: "bc1qalice",
+              amount: _amount(546),
+              isChange: false,
+              addressType: AddressType.p2wpkh,
+            ),
+          ],
+        );
+
+  @override
+  Future<String> signStringWithNotificationKey(String data) async => "sig";
+
+  @override
+  Future<({List<PaymentCode> sent, List<List<PaymentCode>> received})>
+  getNotificationPaymentCodes() async =>
+      (sent: <PaymentCode>[], received: <List<PaymentCode>>[]);
 
   @override
   Future<TxData> prepareMoveToSegwit() async => moveError != null
@@ -108,6 +138,55 @@ class _Wallet extends Fake implements PaynymInterface {
   Future<void> cancelSend({required TxData txData}) async {}
 }
 
+/// paynym.rs, which may not answer.
+class _PaynymRs extends PaynymIsApi {
+  bool offline = false;
+  final followed = <String>[];
+  final unfollowed = <String>[];
+
+  PaynymResponse<T> _answer<T>(T value) => offline
+      ? PaynymResponse(null, -1, "offline")
+      : PaynymResponse(value, 200, "");
+
+  @override
+  Future<PaynymResponse<PaynymAccount>> nym(
+    String code, [
+    bool compact = false,
+  ]) async => _answer(
+    PaynymAccount(
+      "alice",
+      "+alice",
+      true,
+      [PaynymCode(true, false, "PM8Talice")],
+      [],
+      [],
+    ),
+  );
+
+  @override
+  Future<PaynymResponse<String>> token(String code) async => _answer(code);
+
+  @override
+  Future<PaynymResponse<PaynymFollow>> follow(
+    String token,
+    String signature,
+    String target,
+  ) async {
+    if (!offline) followed.add("$token follows $target");
+    return _answer(PaynymFollow("me", "alice", token));
+  }
+
+  @override
+  Future<PaynymResponse<PaynymUnfollow>> unfollow(
+    String token,
+    String signature,
+    String target,
+  ) async {
+    if (!offline) unfollowed.add(target);
+    return _answer(PaynymUnfollow("me", "alice", token));
+  }
+}
+
 class _Wallets extends Fake implements Wallets {
   final wallet = _Wallet();
 
@@ -117,13 +196,18 @@ class _Wallets extends Fake implements Wallets {
 
 void main() {
   late _Wallets wallets;
+  late _PaynymRs paynymRs;
 
-  setUp(() => wallets = _Wallets());
+  setUp(() {
+    wallets = _Wallets();
+    paynymRs = _PaynymRs();
+  });
 
   /// Opens a contact on the PayNym page.
   Future<void> open(
     WidgetTester tester, {
     required bool desktop,
+    bool follows = true,
     String? nickname,
   }) async {
     final previousPlatform = Util.layoutPlatform;
@@ -152,9 +236,17 @@ void main() {
           pWallets.overrideWithValue(wallets),
           myPaynymAccountStateProvider.overrideWithProvider(
             StateProvider(
-              (ref) => PaynymAccount("me", "+me", true, [], [], [contact]),
+              (ref) => PaynymAccount(
+                "me",
+                "+me",
+                true,
+                [PaynymCode(true, false, "PM8Tme")],
+                [],
+                [if (follows) contact],
+              ),
             ),
           ),
+          paynymAPIProvider.overrideWithValue(paynymRs),
           pWalletCoin("id").overrideWithValue(_coin),
           pWalletInfo("id").overrideWithValue(
             WalletInfo.createNew(
@@ -224,8 +316,12 @@ void main() {
     }
   }
 
-  Future<void> connect(WidgetTester tester, {required bool desktop}) async {
-    await open(tester, desktop: desktop);
+  Future<void> connect(
+    WidgetTester tester, {
+    required bool desktop,
+    bool follows = true,
+  }) async {
+    await open(tester, desktop: desktop, follows: follows);
     await tester.tap(find.text("Connect"));
     await _pump(tester);
   }
@@ -272,6 +368,74 @@ void main() {
         await open(tester, desktop: desktop);
         expect(find.text("Connected"), findsOneWidget);
         expect(find.text("Send"), findsOneWidget);
+      });
+
+      for (final (follows, offline) in [
+        (false, false),
+        (false, true),
+        (true, false),
+      ]) {
+        testWidgets("connecting also follows"
+            "${follows ? ", unless followed already" : ""}"
+            "${offline ? ", unless paynym.rs is offline" : ""}", (
+          tester,
+        ) async {
+          wallets.wallet.connectError = null;
+          paynymRs.offline = offline;
+          await connect(tester, desktop: desktop, follows: follows);
+          final container = ProviderScope.containerOf(
+            tester.element(find.text("PayNym page", skipOffstage: false)),
+          );
+          expect(
+            find.textContaining("You will also follow this PayNym"),
+            follows ? findsNothing : findsOneWidget,
+          );
+          await tester.tap(find.text("Connect").last);
+          await _pump(tester);
+          // Nothing is followed before the connection was sent.
+          expect(paynymRs.followed, isEmpty);
+          tester
+              .widget<ConfirmTransactionView>(
+                find.byType(ConfirmTransactionView),
+              )
+              .onSuccess();
+          await _pump(tester);
+
+          expect(
+            paynymRs.followed,
+            follows || offline ? isEmpty : ["PM8Tme follows PM8Talice"],
+          );
+          expect(
+            isFollowing(
+              container.read(myPaynymAccountStateProvider),
+              "PM8Talice",
+            ),
+            !offline,
+          );
+          expect(tester.takeException(), isNull);
+        });
+      }
+
+      testWidgets("the button follows and unfollows", (tester) async {
+        await open(tester, desktop: desktop);
+        await tester.tap(find.text("Unfollow"));
+        await _pump(tester);
+        expect(paynymRs.unfollowed, ["PM8Talice"]);
+        await tester.pumpAndSettle(const Duration(seconds: 5));
+
+        paynymRs.offline = true;
+        await tester.tap(find.text("Follow"));
+        await _pump(tester);
+        expect(find.text("Failed to follow this PayNym"), findsOneWidget);
+        expect(find.text("Follow"), findsOneWidget);
+        await tester.pumpAndSettle(const Duration(seconds: 5));
+
+        paynymRs.offline = false;
+        await tester.tap(find.text("Follow"));
+        await _pump(tester);
+        expect(paynymRs.followed, ["PM8Tme follows PM8Talice"]);
+        expect(find.text("Unfollow"), findsOneWidget);
+        await tester.pumpAndSettle(const Duration(seconds: 5));
       });
 
       testWidgets("shows and changes the nickname", (tester) async {

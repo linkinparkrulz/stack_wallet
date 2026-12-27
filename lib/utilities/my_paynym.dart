@@ -7,6 +7,7 @@ import 'package:collection/collection.dart';
 import '../models/paynym/paynym_account.dart';
 import '../models/paynym/paynym_account_lite.dart';
 import '../models/paynym/paynym_code.dart';
+import '../models/paynym/paynym_response.dart';
 import '../wallets/wallet/wallet_mixin_interfaces/paynym_interface.dart';
 import 'logger.dart';
 import 'paynym_is_api.dart';
@@ -213,6 +214,62 @@ PaynymAccountLite? knownPaynymAt(
   ...?me?.following,
   ...?me?.followers,
 ].firstWhereOrNull((e) => e.hasPaynym && paynymContactKey(e.code) == address);
+
+/// Whether [me] follows the PayNym with payment code [code].
+bool isFollowing(PaynymAccount? me, String code) =>
+    me?.following.any(
+      (e) => paynymContactKey(e.code) == paynymContactKey(code),
+    ) ??
+    false;
+
+/// The claimed code of [me], which paynym.rs issues tokens for. It may be the
+/// segwit or taproot code rather than the v1 code.
+Future<String> _claimedCode(PaynymInterface wallet, PaynymAccount? me) async =>
+    me?.codes.where((e) => e.claimed).firstOrNull?.code ??
+    (await wallet.getPaymentCode(isSegwit: false)).toString();
+
+/// Makes [me], the PayNym of [wallet], follow the PayNym with payment code
+/// [code] on paynym.rs, or stop following it if [follow] is false. Returns
+/// that PayNym, or null if the code has none. Throws if paynym.rs did not do
+/// it.
+Future<PaynymAccountLite?> setFollowing(
+  PaynymIsApi api,
+  PaynymInterface wallet,
+  PaynymAccount? me,
+  String code, {
+  required bool follow,
+}) async {
+  final lookup = await api.nym(code, true);
+  final account = lookup.value;
+  if (account == null) {
+    if (lookup.statusCode == 404) return null;
+    throw Exception("Looking up the PayNym: $lookup");
+  }
+  final target = account.primaryPaymentCode.code;
+  final myCode = await _claimedCode(wallet, me);
+
+  // paynym.rs sometimes answers "bad signature" to a good one.
+  const tries = 10;
+  for (int i = 1; ; i++) {
+    final token = await api.token(myCode);
+    if (token.value == null) throw Exception("PayNym token: $token");
+    final signature = await wallet.signStringWithNotificationKey(token.value!);
+    final PaynymResponse<Object> result = follow
+        ? await api.follow(token.value!, signature, target)
+        : await api.unfollow(token.value!, signature, target);
+    if (result.statusCode == 200) break;
+    if (result.statusCode != 401 || i == tries) {
+      throw Exception("PayNym follow: $result");
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+  }
+  return _lite(
+    account.nymID,
+    account.nymName,
+    target,
+    acceptsSegwit: account.segwit,
+  );
+}
 
 /// Whether [message] could be an Auth47 challenge or a paynym.rs login token.
 /// The notification key signs those too, so someone who asks for a signature

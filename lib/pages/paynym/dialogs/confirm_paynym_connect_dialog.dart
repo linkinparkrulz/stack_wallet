@@ -11,6 +11,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/svg.dart';
+
 import '../../../themes/stack_colors.dart';
 import '../../../utilities/amount/amount.dart';
 import '../../../utilities/amount/amount_formatter.dart';
@@ -28,6 +29,7 @@ class ConfirmPaynymConnectDialog extends ConsumerWidget {
   const ConfirmPaynymConnectDialog({
     super.key,
     required this.nymName,
+    required this.willFollow,
     required this.locale,
     required this.onConfirmPressed,
     required this.amount,
@@ -35,6 +37,9 @@ class ConfirmPaynymConnectDialog extends ConsumerWidget {
   });
 
   final String nymName;
+
+  /// Whether connecting also follows this PayNym on paynym.rs.
+  final bool willFollow;
   final String locale;
   final VoidCallback onConfirmPressed;
   final Amount amount;
@@ -42,11 +47,14 @@ class ConfirmPaynymConnectDialog extends ConsumerWidget {
 
   String get title => "Connect to $nymName";
 
-  String message(String amountString) => "A one-time connection fee of "
+  String message(String amountString) =>
+      "A one-time connection fee of "
       "$amountString "
       "will be charged to connect to this PayNym.\n\nThis fee "
       "covers the cost of creating a one-time transaction to create a "
-      "record on the blockchain. This keeps PayNyms decentralized.";
+      "record on the blockchain. This keeps PayNyms decentralized."
+      "${willFollow ? "\n\nYou will also follow this PayNym. Anyone can see "
+                "who you follow on paynym.rs." : ""}";
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -72,21 +80,11 @@ class ConfirmPaynymConnectDialog extends ConsumerWidget {
               ],
             ),
             Padding(
-              padding: const EdgeInsets.only(
-                left: 40,
-                bottom: 32,
-                right: 40,
-              ),
-              child: Text(
-                title,
-                style: STextStyles.desktopH3(context),
-              ),
+              padding: const EdgeInsets.only(left: 40, bottom: 32, right: 40),
+              child: Text(title, style: STextStyles.desktopH3(context)),
             ),
             Padding(
-              padding: const EdgeInsets.only(
-                left: 40,
-                right: 40,
-              ),
+              padding: const EdgeInsets.only(left: 40, right: 40),
               child: Text(
                 message(ref.watch(pAmountFormatter(coin)).format(amount)),
                 style: STextStyles.desktopTextMedium(context).copyWith(
@@ -110,9 +108,7 @@ class ConfirmPaynymConnectDialog extends ConsumerWidget {
                       onPressed: Navigator.of(context).pop,
                     ),
                   ),
-                  const SizedBox(
-                    width: 16,
-                  ),
+                  const SizedBox(width: 16),
                   Expanded(
                     child: PrimaryButton(
                       buttonHeight: ButtonHeight.l,

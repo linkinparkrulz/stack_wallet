@@ -73,6 +73,50 @@ Future<void> loadMyPaynymConnections(WidgetRef ref, String walletId) async {
   }
 }
 
+/// Follows the PayNym with payment code [code] on paynym.rs once the wallet
+/// connected to it, unless it does already, and shows the new connection. The
+/// connection is on chain and stands even if paynym.rs does not answer. Takes
+/// a [container] as the dialog that connected is closed by now.
+Future<void> onPaynymConnected(
+  ProviderContainer container,
+  String walletId,
+  String code,
+) async {
+  final me = container.read(myPaynymAccountStateProvider);
+  if (me == null) return;
+  final api = container.read(paynymAPIProvider);
+  // Another wallet can be opened while this waits.
+  bool stillOpen() =>
+      container.read(myPaynymAccountStateProvider)?.nymID == me.nymID;
+  try {
+    final wallet =
+        container.read(pWallets).getWallet(walletId) as PaynymInterface;
+    if (!isFollowing(me, code)) {
+      try {
+        final followed = await setFollowing(
+          api,
+          wallet,
+          me,
+          code,
+          follow: true,
+        );
+        if (followed != null && stillOpen()) {
+          final account = container.read(myPaynymAccountStateProvider.state);
+          account.state = account.state!.withFollowing(followed, follow: true);
+        }
+      } catch (e, s) {
+        Logging.instance.w("Follow on connect", error: e, stackTrace: s);
+      }
+    }
+    final connections = await loadPaynymConnections(api, wallet, me);
+    if (stillOpen()) {
+      container.read(myPaynymConnectionsProvider.state).state = connections;
+    }
+  } catch (e, s) {
+    Logging.instance.w("onPaynymConnected", error: e, stackTrace: s);
+  }
+}
+
 /// A list of PayNym contacts or followers.
 class PaynymAccountList extends ConsumerStatefulWidget {
   const PaynymAccountList({
