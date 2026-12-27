@@ -86,9 +86,20 @@ class Auth47Request {
   };
 }
 
+/// Thrown when a service answers that it does not accept a sign-in.
+class Auth47RejectedException implements Exception {
+  Auth47RejectedException(this.domain, this.statusCode);
+
+  final String domain;
+  final int statusCode;
+
+  @override
+  String toString() => "$domain answered $statusCode";
+}
+
 /// Signs [request] with [wallet]'s notification key and posts the response
 /// for [paymentCode], one of the wallet's codes, which all share that key.
-/// Throws if the service does not accept it.
+/// Throws an [Auth47RejectedException] if the service does not accept it.
 Future<void> sendAuth47Response(
   Auth47Request request,
   PaynymInterface wallet,
@@ -110,7 +121,13 @@ Future<void> sendAuth47Response(
         : null,
   );
 
-  if (response.code < 200 || response.code > 299) {
-    throw Exception("${request.domain} answered ${response.code}");
+  // Services built for browsers answer an accepted sign-in by redirecting to
+  // the next page (302 or 303). Other redirects ask to post somewhere else.
+  final accepted =
+      (response.code >= 200 && response.code <= 299) ||
+      response.code == 302 ||
+      response.code == 303;
+  if (!accepted) {
+    throw Auth47RejectedException(request.domain, response.code);
   }
 }

@@ -1,9 +1,58 @@
 import 'dart:convert';
 
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:stackwallet/networking/http.dart';
 import 'package:stackwallet/utilities/auth47.dart';
+import 'package:stackwallet/wallets/wallet/wallet_mixin_interfaces/paynym_interface.dart';
+
+class _Service extends HTTP {
+  const _Service(this.code);
+
+  final int code;
+
+  @override
+  Future<Response> post({
+    required Uri url,
+    Map<String, String>? headers,
+    Object? body,
+    Encoding? encoding,
+    required ({InternetAddress host, int port})? proxyInfo,
+  }) async => Response(const [], code);
+}
+
+class _Wallet extends Fake implements PaynymInterface {
+  @override
+  Future<String> signStringWithNotificationKey(String data) async => "sig";
+}
 
 void main() {
+  group('sendAuth47Response', () {
+    Future<void> send(int code) => sendAuth47Response(
+      Auth47Request.tryParse("auth47://nonce?c=https://example.com/callback")!,
+      _Wallet(),
+      "PM8Tcode",
+      client: _Service(code),
+    );
+
+    test('succeeds when the service redirects to its next page', () async {
+      for (final code in [200, 201, 204, 302, 303]) {
+        await send(code);
+      }
+    });
+
+    test('fails when the service rejects it or has moved', () async {
+      for (final code in [301, 307, 308, 400, 401, 500]) {
+        await expectLater(
+          send(code),
+          throwsA(isA<Auth47RejectedException>()),
+          reason: "$code",
+        );
+      }
+    });
+  });
+
   group('Auth47Request.tryParse', () {
     test('reads a request with an unencoded callback', () {
       final request = Auth47Request.tryParse(

@@ -83,7 +83,9 @@ Future<void> signInWithAuth47({
       type: error == null ? FlushBarType.success : FlushBarType.warning,
       message: error == null
           ? "Signed in to ${request.domain}"
-          : "${request.domain} did not accept the sign-in",
+          : error is Auth47RejectedException
+          ? "${request.domain} did not accept the sign-in"
+          : "Could not sign in to ${request.domain}",
       context: context,
     ),
   );
