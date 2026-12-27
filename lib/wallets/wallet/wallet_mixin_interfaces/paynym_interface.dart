@@ -8,6 +8,7 @@ import 'package:bitcoindart/bitcoindart.dart' as btc_dart;
 import 'package:bitcoindart/src/utils/constants/op.dart' as op;
 import 'package:bitcoindart/src/utils/script.dart' as bscript;
 import 'package:coinlib_flutter/coinlib_flutter.dart' as coinlib;
+import 'package:collection/collection.dart';
 import 'package:isar_community/isar.dart';
 import 'package:meta/meta.dart';
 import 'package:pointycastle/digests/sha256.dart';
@@ -95,6 +96,17 @@ DerivePathType paynymSendType(PaymentCode code, PaynymAccountLite contact) {
   if (code.isSegWitEnabled() || contact.segwit) return DerivePathType.bip84;
   if (contact.taproot) return DerivePathType.bip86;
   return DerivePathType.bip44;
+}
+
+/// How a wallet is connected with a contact on chain.
+enum PaynymConnection {
+  none,
+
+  /// They sent this wallet a notification transaction, so they can pay it.
+  receiveOnly,
+
+  /// This wallet sent them one, so it can pay them.
+  canSend,
 }
 
 mixin PaynymInterface<T extends PaynymCurrencyInterface>
@@ -1252,90 +1264,60 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
   //       value: hasConnected ? "1" : "0");
   // }
 
-  // TODO optimize
-  Future<bool> hasConnected(String paymentCodeString) async {
-    // final didConnect = await _checkHasConnectedCache(paymentCodeString);
-    // if (didConnect == true) {
-    //   return true;
-    // }
-    //
-    // final keys = await lookupKey(paymentCodeString);
-    //
-    // final tx = await mainDB
-    //     .getTransactions(walletId)
-    //     .filter()
-    //     .subTypeEqualTo(TransactionSubType.bip47Notification).and()
-    //     .address((q) =>
-    //         q.anyOf<String, Transaction>(keys, (q, e) => q.otherDataEqualTo(e)))
-    //     .findAll();
+  /// Whether this wallet sent a notification transaction to the owner of
+  /// [paymentCodeString]. Without one, they do not know which addresses this
+  /// wallet pays them on, even if they connected to this wallet.
+  Future<bool> hasConnected(String paymentCodeString) async =>
+      await connectionWith(paymentCodeString) == PaynymConnection.canSend;
 
-    final myNotificationAddress = await getMyNotificationAddress();
+  /// How this wallet is connected on chain with the owner of
+  /// [paymentCodeString], whichever of their payment codes was used. Does not
+  /// need paynym.rs.
+  Future<PaynymConnection> connectionWith(String paymentCodeString) async {
+    if (!isPaymentCode(paymentCodeString, networkType)) {
+      return PaynymConnection.none;
+    }
+    final contact = _contactId(
+      PaymentCode.fromPaymentCode(paymentCodeString, networkType: networkType),
+    );
 
-    final txns = await mainDB.isar.transactionV2s
+    final sentTo = await mainDB.isar.transactionV2s
         .where()
         .walletIdEqualTo(walletId)
         .filter()
         .subTypeEqualTo(TransactionSubType.bip47Notification)
+        .and()
+        .typeEqualTo(TransactionType.outgoing)
         .findAll();
-
-    for (final tx in txns) {
-      switch (tx.type) {
-        case TransactionType.incoming:
-          for (final output in tx.outputs) {
-            for (final outputAddress in output.addresses) {
-              if (outputAddress == myNotificationAddress.value) {
-                final unBlindedPaymentCode =
-                    await unBlindedPaymentCodeFromTransaction(transaction: tx);
-
-                if (unBlindedPaymentCode != null &&
-                    paymentCodeString == unBlindedPaymentCode.toString()) {
-                  // await _setConnectedCache(paymentCodeString, true);
-                  return true;
-                }
-
-                final unBlindedPaymentCodeBad =
-                    await unBlindedPaymentCodeFromTransactionBad(
-                      transaction: tx,
-                    );
-
-                if (unBlindedPaymentCodeBad != null &&
-                    paymentCodeString == unBlindedPaymentCodeBad.toString()) {
-                  // await _setConnectedCache(paymentCodeString, true);
-                  return true;
-                }
-              }
-            }
-          }
-
-        case TransactionType.outgoing:
-          for (final output in tx.outputs) {
-            for (final outputAddress in output.addresses) {
-              final address = await mainDB.isar.addresses
-                  .where()
-                  .walletIdEqualTo(walletId)
-                  .filter()
-                  .subTypeEqualTo(AddressSubType.paynymNotification)
-                  .and()
-                  .valueEqualTo(outputAddress)
-                  .findFirst();
-
-              if (address?.otherData != null) {
-                final code = await paymentCodeStringByKey(address!.otherData!);
-                if (code == paymentCodeString) {
-                  // await _setConnectedCache(paymentCodeString, true);
-                  return true;
-                }
-              }
-            }
-          }
-        default:
-          break;
-      }
+    if (sentTo.any(
+      (tx) => tx.outputs.any((e) => e.addresses.contains(contact)),
+    )) {
+      return PaynymConnection.canSend;
     }
 
-    // otherwise return no
-    // await _setConnectedCache(paymentCodeString, false);
-    return false;
+    final codes = await getNotificationPaymentCodes();
+    return codes.received.flattened.any((e) => _contactId(e) == contact)
+        ? PaynymConnection.receiveOnly
+        : PaynymConnection.none;
+  }
+
+  /// Saves the user's own name for the owner of [paymentCodeString]. An empty
+  /// one removes it.
+  Future<void> setPaynymNickname(
+    String paymentCodeString,
+    String nickname,
+  ) async {
+    final nicknames = Map.of(info.paynymNicknames);
+    final key = paynymContactKey(paymentCodeString);
+    if (nickname.trim().isEmpty) {
+      nicknames.remove(key);
+    } else {
+      nicknames[key] = nickname.trim();
+    }
+    await info.updateOtherData(
+      newEntries: {WalletInfoKeys.paynymNicknames: nicknames},
+      isar: mainDB.isar,
+    );
   }
 
   Uint8List? _pubKeyFromInput(InputV2 input) {
@@ -1487,22 +1469,22 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
   Future<List<PaymentCode>>
   getAllPaymentCodesFromNotificationTransactions() async {
     final codes = await getNotificationPaymentCodes();
+    final seen = <String>{};
     return [
-      ...codes.sent,
-      ...codes.received.where(
-        (r) => codes.sent.every((s) => s.toString() != r.toString()),
-      ),
+      for (final code in [...codes.sent, ...codes.received.flattened])
+        if (seen.add(code.toString())) code,
     ];
   }
 
   /// Payment codes by the txid of the notification they were un-blinded from.
-  final Map<String, List<PaymentCode?>> _unBlindedCodes = {};
+  final Map<String, List<PaymentCode>> _unBlindedCodes = {};
 
   /// The payment codes this wallet sent a notification transaction to, and
   /// the codes that sent one to this wallet. A sent code is read back from
-  /// storage; a received one is un-blinded from the transaction, so it can be
-  /// wrong for a transaction that only looks like a notification.
-  Future<({List<PaymentCode> sent, List<PaymentCode> received})>
+  /// storage. A received one is un-blinded from the transaction, in the
+  /// standard way and then as old versions of this app blinded it, so there can
+  /// be two, of which only one is right.
+  Future<({List<PaymentCode> sent, List<List<PaymentCode>> received})>
   getNotificationPaymentCodes() async {
     final txns = await mainDB.isar.transactionV2s
         .where()
@@ -1512,13 +1494,7 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
         .findAll();
 
     final List<PaymentCode> sent = [];
-    final List<PaymentCode> received = [];
-
-    void addReceived(PaymentCode? code) {
-      if (code != null && received.every((e) => "$e" != "$code")) {
-        received.add(code);
-      }
-    }
+    final List<List<PaymentCode>> received = [];
 
     for (final tx in txns) {
       // tx is sent so we can check the address's otherData for the code String
@@ -1555,10 +1531,10 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
       } else {
         // otherwise we need to un blind the code
         final codes = _unBlindedCodes[tx.txid] ??= [
-          await unBlindedPaymentCodeFromTransaction(transaction: tx),
-          await unBlindedPaymentCodeFromTransactionBad(transaction: tx),
+          ?await unBlindedPaymentCodeFromTransaction(transaction: tx),
+          ?await unBlindedPaymentCodeFromTransactionBad(transaction: tx),
         ];
-        codes.forEach(addReceived);
+        if (codes.isNotEmpty) received.add(codes);
       }
     }
 

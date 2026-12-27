@@ -21,6 +21,7 @@ import '../../../notifications/show_flush_bar.dart';
 import '../../../pages_desktop_specific/my_stack_view/paynym/desktop_paynym_send_dialog.dart';
 import '../../../providers/global/locale_provider.dart';
 import '../../../providers/global/wallets_provider.dart';
+import '../../../providers/wallet/my_paynym_account_state_provider.dart';
 import '../../../themes/stack_colors.dart';
 import '../../../utilities/assets.dart';
 import '../../../utilities/text_styles.dart';
@@ -39,6 +40,7 @@ import '../../send_view/confirm_transaction_view.dart';
 import '../dialogs/confirm_paynym_connect_dialog.dart';
 import '../dialogs/paynym_connect_problem.dart';
 import 'paynym_bot.dart';
+import 'paynym_contact_name.dart';
 
 class DesktopPaynymDetails extends ConsumerStatefulWidget {
   const DesktopPaynymDetails({
@@ -122,7 +124,14 @@ class _PaynymDetailsPopupState extends ConsumerState<DesktopPaynymDetails> {
       await showDialog<void>(
         context: context,
         builder: (context) => ConfirmPaynymConnectDialog(
-          nymName: widget.accountLite.nymName,
+          nymName:
+              ref.read(
+                pPaynymNickname((
+                  walletId: widget.walletId,
+                  code: widget.accountLite.code,
+                )),
+              ) ??
+              widget.accountLite.nymName,
           locale: ref.read(localeServiceChangeNotifierProvider).locale,
           onConfirmPressed: () {
             Navigator.of(context, rootNavigator: true).pop();
@@ -197,42 +206,11 @@ class _PaynymDetailsPopupState extends ConsumerState<DesktopPaynymDetails> {
                       size: 36,
                     ),
                     const SizedBox(width: 12),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          widget.accountLite.nymName,
-                          style: STextStyles.desktopTextSmall(context),
-                        ),
-                        FutureBuilder(
-                          future: paynymWallet.hasConnected(
-                            widget.accountLite.code,
-                          ),
-                          builder: (context, AsyncSnapshot<bool> snapshot) {
-                            if (snapshot.connectionState ==
-                                    ConnectionState.done &&
-                                snapshot.data == true) {
-                              return Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    "Connected",
-                                    style: STextStyles.desktopTextSmall(context)
-                                        .copyWith(
-                                          color: Theme.of(context)
-                                              .extension<StackColors>()!
-                                              .accentColorGreen,
-                                        ),
-                                  ),
-                                ],
-                              );
-                            } else {
-                              return Container();
-                            }
-                          },
-                        ),
-                      ],
+                    Expanded(
+                      child: PaynymContactName(
+                        walletId: widget.walletId,
+                        contact: widget.accountLite,
+                      ),
                     ),
                   ],
                 ),

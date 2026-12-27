@@ -2,9 +2,11 @@ import 'dart:async';
 
 import 'package:bip47/bip47.dart';
 import 'package:bitcoindart/bitcoindart.dart' as bitcoindart;
+import 'package:collection/collection.dart';
 
 import '../models/paynym/paynym_account.dart';
 import '../models/paynym/paynym_account_lite.dart';
+import '../models/paynym/paynym_code.dart';
 import '../wallets/wallet/wallet_mixin_interfaces/paynym_interface.dart';
 import 'logger.dart';
 import 'paynym_is_api.dart';
@@ -12,20 +14,33 @@ import 'paynym_is_api.dart';
 /// Finds the paynym.rs account of a wallet that can share several payment
 /// codes for one key ([myCodes]). A claimed account wins over an unclaimed
 /// one, so a v1 PayNym claimed in another wallet is found even when this
-/// wallet registered its taproot code too.
+/// wallet registered its taproot code too. Throws if no claimed one is found
+/// while paynym.rs did not answer every lookup.
 Future<PaynymAccount?> findPaynymAccount(
   PaynymIsApi api,
   List<String> myCodes,
 ) async {
   PaynymAccount? unclaimed;
+  String? failure;
   for (final code in myCodes) {
-    final account = (await api.nym(code)).value;
-    if (account == null) continue;
+    final response = await api.nym(code);
+    final account = response.value;
+    if (account == null) {
+      if (response.statusCode < 0 || response.statusCode >= 500) {
+        failure = response.message;
+      }
+      continue;
+    }
     if (account.isClaimedBy(myCodes)) return account;
     unclaimed ??= account;
   }
+  if (failure != null) throw Exception("paynym.rs did not answer: $failure");
   return unclaimed;
 }
+
+/// The nymID of the stand-in for this wallet's own PayNym while paynym.rs
+/// cannot be reached.
+const kOfflinePaynymId = "";
 
 /// Registers the v1 and segwit codes of [wallet] that [account] does not list
 /// yet, as Samourai and Ashigaru do, so that other wallets find this PayNym by
@@ -56,13 +71,32 @@ Future<void> addMissingPaymentCodes(
 }
 
 /// This wallet's paynym.rs account if one of its codes is claimed. Missing
-/// codes are registered in the background.
+/// codes are registered in the background. If paynym.rs does not answer, a
+/// wallet that claimed its PayNym before gets a stand-in, as its connections
+/// are on chain and do not need paynym.rs.
 Future<PaynymAccount?> fetchMyClaimedPaynym(
   PaynymInterface wallet,
   PaynymIsApi api,
 ) async {
   final myCodes = await wallet.getMyPaymentCodeStrings();
-  final account = await findPaynymAccount(api, myCodes);
+  final PaynymAccount? account;
+  try {
+    account = await findPaynymAccount(
+      api,
+      myCodes,
+    ).timeout(const Duration(seconds: 20));
+  } catch (e, s) {
+    Logging.instance.w("fetchMyClaimedPaynym", error: e, stackTrace: s);
+    if (!wallet.info.isPaynymClaimed) return null;
+    return PaynymAccount(
+      kOfflinePaynymId,
+      "My PayNym",
+      true,
+      [PaynymCode(true, false, myCodes.first)],
+      const [],
+      const [],
+    );
+  }
   if (account == null || !account.isClaimedBy(myCodes)) return null;
 
   await wallet.useSegwitForPaynym();
@@ -96,7 +130,12 @@ Future<List<PaynymAccountLite>> resolvePaymentCodes(
         final response = await api.nym(code, true);
         final account = response.value;
         if (account != null) {
-          _connectionCache[code] = _lite(account.nymID, account.nymName, code);
+          _connectionCache[code] = _lite(
+            account.nymID,
+            account.nymName,
+            code,
+            acceptsSegwit: account.segwit,
+          );
         } else if (response.statusCode == 404) {
           _connectionCache[code] = null;
         }
@@ -108,10 +147,15 @@ Future<List<PaynymAccountLite>> resolvePaymentCodes(
   return resolved.nonNulls.toList();
 }
 
-PaynymAccountLite _lite(String nymId, String nymName, String code) {
-  bool segwit = false;
+PaynymAccountLite _lite(
+  String nymId,
+  String nymName,
+  String code, {
+  bool acceptsSegwit = false,
+}) {
+  bool segwit = acceptsSegwit;
   try {
-    segwit = PaymentCode.fromPaymentCode(
+    segwit |= PaymentCode.fromPaymentCode(
       code,
       networkType: bitcoindart.bitcoin,
     ).isSegWitEnabled();
@@ -150,6 +194,12 @@ String? notificationAddressOf(
       ).notificationAddressP2PKH()
     : null;
 
+/// The same for every payment code of one contact, on any network.
+String paynymContactKey(String code) => _contactKeys[code] ??=
+    notificationAddressOf(code, bitcoindart.bitcoin) ?? code;
+
+final Map<String, String> _contactKeys = {};
+
 /// Whether [message] could be an Auth47 challenge or a paynym.rs login token.
 /// The notification key signs those too, so someone who asks for a signature
 /// of one could log in with it. A token is a single word.
@@ -161,10 +211,9 @@ bool couldBeLogin(String message) =>
 PaynymAccountLite unnamedContact(String code) =>
     _lite(code, kUnnamedPaymentCode, code);
 
-/// The PayNyms [wallet] has a BIP47 connection with on chain, other than
-/// [me]: codes it notified, and codes that notified it. A received code that
-/// paynym.rs does not know is left out, since un-blinding a transaction that
-/// only looks like a notification gives a code nobody owns.
+/// The contacts [wallet] has a BIP47 connection with on chain, other than
+/// [me]: those it notified, and those that notified it. The ones that
+/// paynym.rs does not know are unnamed.
 Future<List<PaynymAccountLite>> loadPaynymConnections(
   PaynymIsApi api,
   PaynymInterface wallet,
@@ -172,22 +221,46 @@ Future<List<PaynymAccountLite>> loadPaynymConnections(
 ) async {
   final codes = await wallet.getNotificationPaymentCodes();
   final sent = codes.sent.map((e) => e.toString()).toSet();
-  final connected = await resolvePaymentCodes(api, {
-    ...sent,
-    ...codes.received.map((e) => e.toString()),
-  }, keepUnknown: sent.contains);
-  return connected.where((e) => e.nymId != me.nymID).toList();
+  final received = [
+    for (final candidates in codes.received)
+      candidates.map((e) => e.toString()).toList(),
+  ];
+  final resolved = {
+    for (final contact in await resolvePaymentCodes(api, {
+      ...sent,
+      ...received.flattened,
+    }, keepUnknown: (_) => true))
+      contact.code: contact,
+  };
+  return [
+    for (final code in sent) resolved[code]!,
+    // At most one candidate is a code that someone owns.
+    for (final candidates in received)
+      candidates
+              .map((e) => resolved[e]!)
+              .firstWhereOrNull((e) => e.hasPaynym) ??
+          resolved[candidates.first]!,
+  ].where((e) => e.nymId != me.nymID).toList();
 }
 
-/// One contact per nym: the accounts [me] follows on paynym.rs, then the ones
-/// it is only connected with on chain.
+/// One contact per nym: the ones that are connected on chain, then the other
+/// accounts that this wallet's PayNym follows on paynym.rs.
 List<PaynymAccountLite> mergeContacts(
   List<PaynymAccountLite> following,
   List<PaynymAccountLite> connections,
 ) {
-  final byNym = <String, PaynymAccountLite>{};
-  for (final contact in [...following, ...connections]) {
-    byNym.putIfAbsent(contact.nymId, () => contact);
+  final contacts = <PaynymAccountLite>[];
+  for (final contact in [...connections, ...following]) {
+    final index = contacts.indexWhere(
+      (e) =>
+          e.nymId == contact.nymId ||
+          paynymContactKey(e.code) == paynymContactKey(contact.code),
+    );
+    if (index < 0) {
+      contacts.add(contact);
+    } else if (contact.hasPaynym && !contacts[index].hasPaynym) {
+      contacts[index] = contact;
+    }
   }
-  return byNym.values.toList();
+  return contacts;
 }

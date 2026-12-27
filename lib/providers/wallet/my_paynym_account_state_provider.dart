@@ -12,6 +12,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../models/paynym/paynym_account.dart';
 import '../../models/paynym/paynym_account_lite.dart';
+import '../../utilities/my_paynym.dart';
+import '../../wallets/isar/providers/wallet_info_provider.dart';
 
 final myPaynymAccountStateProvider = StateProvider<PaynymAccount?>(
   (ref) => null,
@@ -22,3 +24,13 @@ final myPaynymAccountStateProvider = StateProvider<PaynymAccount?>(
 final myPaynymConnectionsProvider = StateProvider<List<PaynymAccountLite>?>(
   (ref) => null,
 );
+
+/// The user's own name for the contact with a payment code, if there is one.
+final pPaynymNickname =
+    Provider.family<String?, ({String walletId, String code})>(
+      (ref, contact) => ref.watch(
+        pWalletInfo(contact.walletId).select(
+          (info) => info.paynymNicknames[paynymContactKey(contact.code)],
+        ),
+      ),
+    );

@@ -69,6 +69,16 @@ class _PaynymHomeViewState extends ConsumerState<PaynymHomeView> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(myPaynymConnectionsProvider.state).state = null;
       loadMyPaynymConnections(ref, widget.walletId);
+      if (ref.read(myPaynymAccountStateProvider)?.nymID == kOfflinePaynymId) {
+        showFloatingFlushBar(
+          type: FlushBarType.info,
+          message:
+              "paynym.rs cannot be reached. "
+              "Only contacts you are connected with are shown.",
+          duration: const Duration(seconds: 4),
+          context: context,
+        );
+      }
     });
   }
 

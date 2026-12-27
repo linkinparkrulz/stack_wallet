@@ -21,6 +21,7 @@ import '../../../models/paynym/paynym_account_lite.dart';
 import '../../../notifications/show_flush_bar.dart';
 import '../../../providers/global/locale_provider.dart';
 import '../../../providers/global/wallets_provider.dart';
+import '../../../providers/wallet/my_paynym_account_state_provider.dart';
 import '../../../route_generator.dart';
 import '../../../themes/stack_colors.dart';
 import '../../../utilities/assets.dart';
@@ -39,6 +40,7 @@ import '../../send_view/confirm_transaction_view.dart';
 import '../../send_view/send_view.dart';
 import '../paynym_home_view.dart';
 import '../subwidgets/paynym_bot.dart';
+import '../subwidgets/paynym_contact_name.dart';
 import 'confirm_paynym_connect_dialog.dart';
 import 'paynym_connect_problem.dart';
 
@@ -135,7 +137,14 @@ class _PaynymDetailsPopupState extends ConsumerState<PaynymDetailsPopup> {
       await showDialog<void>(
         context: context,
         builder: (context) => ConfirmPaynymConnectDialog(
-          nymName: widget.accountLite.nymName,
+          nymName:
+              ref.read(
+                pPaynymNickname((
+                  walletId: widget.walletId,
+                  code: widget.accountLite.code,
+                )),
+              ) ??
+              widget.accountLite.nymName,
           locale: ref.read(localeServiceChangeNotifierProvider).locale,
           onConfirmPressed: () {
             Navigator.of(context).push(
@@ -179,55 +188,19 @@ class _PaynymDetailsPopupState extends ConsumerState<PaynymDetailsPopup> {
             child: Column(
               children: [
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Row(
-                      children: [
-                        PayNymBot(
-                          paymentCodeString: widget.accountLite.code,
-                          size: 36,
-                        ),
-                        const SizedBox(width: 12),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              widget.accountLite.nymName,
-                              style: STextStyles.w600_14(context),
-                            ),
-                            FutureBuilder(
-                              future: wallet.hasConnected(
-                                widget.accountLite.code,
-                              ),
-                              builder: (context, AsyncSnapshot<bool> snapshot) {
-                                if (snapshot.connectionState ==
-                                        ConnectionState.done &&
-                                    snapshot.data == true) {
-                                  return Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        "Connected",
-                                        style: STextStyles.w500_12(context)
-                                            .copyWith(
-                                              color: Theme.of(context)
-                                                  .extension<StackColors>()!
-                                                  .accentColorGreen,
-                                            ),
-                                      ),
-                                    ],
-                                  );
-                                } else {
-                                  return Container();
-                                }
-                              },
-                            ),
-                          ],
-                        ),
-                      ],
+                    PayNymBot(
+                      paymentCodeString: widget.accountLite.code,
+                      size: 36,
                     ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: PaynymContactName(
+                        walletId: widget.walletId,
+                        contact: widget.accountLite,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
                     FutureBuilder(
                       future: wallet.hasConnected(widget.accountLite.code),
                       builder: (context, AsyncSnapshot<bool> snapshot) {

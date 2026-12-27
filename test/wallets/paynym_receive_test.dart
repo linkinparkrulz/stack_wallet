@@ -766,6 +766,118 @@ void main() {
     }
   });
 
+  group("a contact", () {
+    /// Alice's codes: v1, SegWit and Taproot.
+    late List<String> codes;
+
+    Future<List<PaynymConnection>> connections() =>
+        Future.wait(codes.map(bob.connectionWith));
+
+    setUp(
+      () => codes = [
+        for (final (segwit, taproot) in [
+          (false, false),
+          (true, false),
+          (false, true),
+        ])
+          PaymentCode.fromBip32Node(
+            aliceAccount,
+            networkType: bitcoindart.bitcoin,
+            shouldSetSegwitBit: segwit,
+            shouldSetTaprootBit: taproot,
+          ).toString(),
+      ],
+    );
+
+    test("who connected to this wallet can pay it, but not be paid", () async {
+      expect(await connections(), everyElement(PaynymConnection.none));
+      await aliceConnects();
+      await bob.refresh();
+      expect(await connections(), everyElement(PaynymConnection.receiveOnly));
+
+      final contact = PaynymAccountLite("a", "+a", codes.first, true);
+      await expectLater(
+        bob.preparePaymentCodeSend(
+          txData: TxData(
+            paynymAccountLite: contact,
+            recipients: [
+              TxRecipient(
+                address: contact.code,
+                amount: bob.info.cachedBalance.total,
+                isChange: false,
+                addressType: AddressType.unknown,
+              ),
+            ],
+          ),
+        ),
+        throwsA(isA<PaynymSendException>()),
+      );
+    });
+
+    test("this wallet connected to can be paid, on any code", () async {
+      await aliceConnects();
+      await bob.useSegwitForPaynym();
+      pay(40000, (await bob.getCurrentReceivingAddress())!.value);
+      await bob.refresh();
+
+      final connection = await bob.prepareNotificationTx(
+        selectedTxFeeRate: (await bob.fees).medium,
+        targetPaymentCodeString: codes[1],
+      );
+      final tx = coinlib.Transaction.fromHex(connection.raw!);
+      for (final address in [
+        aliceCode.notificationAddressP2PKH(),
+        (await bob.getCurrentChangeAddress())!.value,
+      ]) {
+        output(0, address); // Tells the node which script it has.
+      }
+      node.add(tx);
+      await bob.refresh();
+      expect(await connections(), everyElement(PaynymConnection.canSend));
+    });
+
+    test("without a PayNym is listed if it is connected, also when paynym.rs "
+        "does not answer", () async {
+      await aliceConnects();
+      await bob.refresh();
+      final me = PaynymAccount("bob", "+bob", true, const [], const [], []);
+      for (final status in [-1, 404]) {
+        paynymRs.answer = () async => PaynymResponse(null, status, "");
+        final contact = (await loadPaynymConnections(paynymRs, bob, me)).single;
+        expect(contact.code, codes.first);
+        expect(contact.nymName, kUnnamedPaymentCode);
+      }
+    });
+
+    test("can be given a nickname, for all of its codes", () async {
+      Map<String, String> saved() => bob.info.paynymNicknames;
+      await bob.setPaynymNickname(codes[1], " Alice ");
+      for (final code in codes) {
+        expect(saved()[paynymContactKey(code)], "Alice");
+      }
+      await bob.setPaynymNickname(codes[0], "Ally");
+      expect(saved().values, ["Ally"]);
+      await bob.setPaynymNickname(codes[2], " ");
+      expect(saved(), isEmpty);
+    });
+  });
+
+  test("the PayNym page can be opened while paynym.rs does not answer, once "
+      "the PayNym is claimed", () async {
+    paynymRs.answer = () async => PaynymResponse(null, -1, "offline");
+    expect(await fetchMyClaimedPaynym(bob, paynymRs), isNull);
+    await bob.useSegwitForPaynym();
+    final account = (await fetchMyClaimedPaynym(bob, paynymRs))!;
+    expect(account.nymID, kOfflinePaynymId);
+    expect(
+      account.primaryPaymentCode.code,
+      (await bob.getPaymentCode(isSegwit: false)).toString(),
+    );
+    // paynym.rs says that it is not claimed any more.
+    paynymRs.answer = () async => PaynymResponse(null, 404, "");
+    expect(await fetchMyClaimedPaynym(bob, paynymRs), isNull);
+  });
+
   test("contacts are paid on SegWit, even if they accept Taproot", () async {
     PaymentCode code({required bool segwit, required bool taproot}) =>
         PaymentCode.fromBip32Node(

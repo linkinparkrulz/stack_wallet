@@ -97,6 +97,12 @@ class WalletInfo implements IsarId {
     }
   }
 
+  /// The user's own names for PayNym contacts, by paynymContactKey.
+  @ignore
+  Map<String, String> get paynymNicknames => Map<String, String>.from(
+    otherData[WalletInfoKeys.paynymNicknames] as Map? ?? const {},
+  );
+
   /// Special case for coins such as firo lelantus
   @ignore
   Balance get cachedBalanceSecondary {
@@ -603,4 +609,5 @@ abstract class WalletInfoKeys {
   static const String firoMasternodeCollateralDismissed =
       "firoMasternodeCollateralDismissedKey";
   static const String paynymClaimed = "paynymClaimedKey";
+  static const String paynymNicknames = "paynymNicknamesKey";
 }

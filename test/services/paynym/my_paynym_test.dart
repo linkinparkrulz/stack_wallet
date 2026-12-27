@@ -98,6 +98,19 @@ void main() {
       expect(api.looked, [v1]);
     });
 
+    test('throws when paynym.rs did not answer', () async {
+      final api = _FakeApi({}, statusCode: -1);
+      await expectLater(findPaynymAccount(api, myCodes), throwsException);
+      final claimed = _account("old", [PaynymCode(true, true, taproot)]);
+      expect(
+        await findPaynymAccount(
+          _FakeApi({taproot: claimed}, statusCode: -1),
+          myCodes,
+        ),
+        same(claimed),
+      );
+    });
+
     test('returns an unclaimed account when nothing is claimed', () async {
       final unclaimed = _account("new", [PaynymCode(false, true, taproot)]);
       final api = _FakeApi({taproot: unclaimed});
@@ -140,12 +153,20 @@ void main() {
     PaynymAccountLite lite(String id, String code) =>
         PaynymAccountLite(id, "+$id", code, false);
 
-    test('one contact per nym, followed accounts first', () {
+    test('one contact per nym, connected ones first', () {
       final merged = mergeContacts(
-        [lite("bob", "PM8Tbob1"), lite("carol", "PM8Tcarol")],
+        [lite("carol", "PM8Tcarol"), lite("bob", "PM8Tbob1")],
         [lite("dave", "PM8Tdave"), lite("bob", "PM8Tbob2")],
       );
-      expect(merged.map((e) => e.code), ["PM8Tbob1", "PM8Tcarol", "PM8Tdave"]);
+      expect(merged.map((e) => e.nymId), ["dave", "bob", "carol"]);
+    });
+
+    test('a connected code gets the name of the PayNym it belongs to', () {
+      final merged = mergeContacts(
+        [lite("bob", "PM8Tbob1")],
+        [unnamedContact("PM8Tdave"), unnamedContact("PM8Tbob1")],
+      );
+      expect(merged.map((e) => e.nymName), [kUnnamedPaymentCode, "+bob"]);
     });
 
     test('works with either list empty', () {

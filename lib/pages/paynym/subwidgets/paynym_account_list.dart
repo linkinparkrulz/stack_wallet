@@ -37,7 +37,10 @@ Future<void> refreshMyPaynym(WidgetRef ref, String walletId) async {
       ref.read(paynymAPIProvider),
     );
     if (account == null) return;
-    ref.read(myPaynymAccountStateProvider.state).state = account;
+    final shown = ref.read(myPaynymAccountStateProvider.state);
+    if (account.nymID != kOfflinePaynymId || shown.state == null) {
+      shown.state = account;
+    }
   } catch (e, s) {
     Logging.instance.w(
       "Failed to refresh the PayNym home page: $e",

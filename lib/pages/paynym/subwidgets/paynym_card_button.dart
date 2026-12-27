@@ -10,10 +10,13 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../../models/paynym/paynym_account_lite.dart';
 import '../dialogs/paynym_details_popup.dart';
 import 'paynym_bot.dart';
+import 'paynym_connection_status.dart';
 import '../../../providers/ui/selected_paynym_details_item_Provider.dart';
+import '../../../providers/wallet/my_paynym_account_state_provider.dart';
 import '../../../themes/stack_colors.dart';
 import '../../../utilities/constants.dart';
 import '../../../utilities/format.dart';
@@ -40,20 +43,25 @@ class _PaynymCardButtonState extends ConsumerState<PaynymCardButton> {
 
   @override
   Widget build(BuildContext context) {
+    final contact = widget.accountLite;
+    final nickname = ref.watch(
+      pPaynymNickname((walletId: widget.walletId, code: contact.code)),
+    );
     return Padding(
       padding: const EdgeInsets.all(4),
       child: RoundedContainer(
         padding: const EdgeInsets.all(0),
-        color: isDesktop &&
+        color:
+            isDesktop &&
                 ref
                         .watch(selectedPaynymDetailsItemProvider.state)
                         .state
                         ?.nymId ==
                     widget.accountLite.nymId
             ? Theme.of(context)
-                .extension<StackColors>()!
-                .accentColorDark
-                .withOpacity(0.08)
+                  .extension<StackColors>()!
+                  .accentColorDark
+                  .withOpacity(0.08)
             : Colors.transparent,
         child: RawMaterialButton(
           padding: const EdgeInsets.all(0),
@@ -79,40 +87,33 @@ class _PaynymCardButtonState extends ConsumerState<PaynymCardButton> {
           },
           child: Padding(
             padding: isDesktop
-                ? const EdgeInsets.symmetric(
-                    vertical: 8,
-                    horizontal: 12,
-                  )
+                ? const EdgeInsets.symmetric(vertical: 8, horizontal: 12)
                 : const EdgeInsets.all(8.0),
             child: Row(
               children: [
-                PayNymBot(
-                  size: 36,
-                  paymentCodeString: widget.accountLite.code,
-                ),
-                const SizedBox(
-                  width: 12,
-                ),
+                PayNymBot(size: 36, paymentCodeString: widget.accountLite.code),
+                const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        widget.accountLite.nymName,
+                        nickname ?? contact.nymName,
+                        overflow: TextOverflow.ellipsis,
                         style: isDesktop
                             ? STextStyles.desktopTextExtraExtraSmall(context)
-                                .copyWith(
-                                color: Theme.of(context)
-                                    .extension<StackColors>()!
-                                    .textFieldActiveText,
-                              )
+                                  .copyWith(
+                                    color: Theme.of(context)
+                                        .extension<StackColors>()!
+                                        .textFieldActiveText,
+                                  )
                             : STextStyles.w500_14(context),
                       ),
-                      const SizedBox(
-                        height: 2,
-                      ),
+                      const SizedBox(height: 2),
                       Text(
-                        Format.shorten(widget.accountLite.code, 12, 5),
+                        nickname != null && contact.hasPaynym
+                            ? contact.nymName
+                            : Format.shorten(contact.code, 12, 5),
                         style: isDesktop
                             ? STextStyles.desktopTextExtraExtraSmall(context)
                             : STextStyles.w500_14(context).copyWith(
@@ -123,6 +124,11 @@ class _PaynymCardButtonState extends ConsumerState<PaynymCardButton> {
                       ),
                     ],
                   ),
+                ),
+                const SizedBox(width: 8),
+                PaynymConnectionStatus(
+                  walletId: widget.walletId,
+                  paymentCodeString: contact.code,
                 ),
               ],
             ),

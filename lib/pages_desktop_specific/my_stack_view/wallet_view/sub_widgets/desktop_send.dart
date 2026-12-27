@@ -32,6 +32,7 @@ import '../../../../pages/slatepack/slatepack_recipient_field.dart';
 import '../../../../providers/providers.dart';
 import '../../../../providers/ui/fee_rate_type_state_provider.dart';
 import '../../../../providers/ui/preview_tx_button_state_provider.dart';
+import '../../../../providers/wallet/my_paynym_account_state_provider.dart';
 import '../../../../providers/wallet/public_private_balance_state_provider.dart';
 import '../../../../providers/wallet/send_fee_providers.dart';
 import '../../../../services/openalias/open_alias_service.dart';
@@ -952,9 +953,10 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
     }
 
     if (isPaynymSend) {
-      sendToController.text = widget.accountLite!.hasPaynym
-          ? widget.accountLite!.nymName
-          : widget.accountLite!.code;
+      final contact = widget.accountLite!;
+      sendToController.text =
+          ref.read(pPaynymNickname((walletId: walletId, code: contact.code))) ??
+          (contact.hasPaynym ? contact.nymName : contact.code);
     }
 
     _cryptoFocus.addListener(() {

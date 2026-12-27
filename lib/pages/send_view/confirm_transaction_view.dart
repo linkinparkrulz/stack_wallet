@@ -27,6 +27,7 @@ import '../../pages_desktop_specific/coin_control/desktop_coin_control_use_dialo
 import '../../pages_desktop_specific/my_stack_view/wallet_view/desktop_wallet_view.dart';
 import '../../pages_desktop_specific/my_stack_view/wallet_view/sub_widgets/desktop_auth_send.dart';
 import '../../providers/providers.dart';
+import '../../providers/wallet/my_paynym_account_state_provider.dart';
 import '../../providers/wallet/public_private_balance_state_provider.dart';
 import '../../route_generator.dart';
 import '../../services/event_bus/events/global/tor_connection_status_changed_event.dart';
@@ -165,6 +166,17 @@ class _ConfirmTransactionViewState
         return;
       }
     }
+  }
+
+  /// The PayNym that is paid, after the user's own name for it.
+  String get _paynymName {
+    final contact = widget.txData.paynymAccountLite!;
+    final nickname = ref.watch(
+      pPaynymNickname((walletId: walletId, code: contact.code)),
+    );
+    return nickname == null
+        ? contact.nymName
+        : "$nickname (${contact.nymName})";
   }
 
   Future<void> _attemptSend(BuildContext context) async {
@@ -703,7 +715,7 @@ class _ConfirmTransactionViewState
                         else
                           Text(
                             widget.isPaynymTransaction
-                                ? widget.txData.paynymAccountLite!.nymName
+                                ? _paynymName
                                 : widget
                                           .txData
                                           .recipients
@@ -1104,7 +1116,7 @@ class _ConfirmTransactionViewState
                               SelectableText(
                                 // TODO: [prio=med] spark transaction specifics - better handling
                                 widget.isPaynymTransaction
-                                    ? widget.txData.paynymAccountLite!.nymName
+                                    ? _paynymName
                                     : widget
                                               .txData
                                               .recipients
