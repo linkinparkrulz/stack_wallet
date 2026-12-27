@@ -26,6 +26,7 @@ import '../../../utilities/amount/amount.dart';
 import '../../../utilities/bip32_utils.dart';
 import '../../../utilities/bip47_utils.dart';
 import '../../../utilities/enums/derive_path_type_enum.dart';
+import '../../../utilities/enums/fee_rate_type_enum.dart';
 import '../../../utilities/extensions/extensions.dart';
 import '../../../utilities/logger.dart';
 import '../../../utilities/my_paynym.dart';
@@ -66,14 +67,14 @@ String _receivingPaynymAddressDerivationPath(
 String _sendPaynymAddressDerivationPath(int index, {required bool testnet}) =>
     "${_basePaynymDerivePath(testnet: testnet)}/0/$index";
 
+bool _isTaprootCoin(UTXO utxo) =>
+    utxo.address?.startsWith('bc1p') == true ||
+    utxo.address?.startsWith('tb1p') == true;
+
 @visibleForTesting
 int comparePaynymNotificationUtxos(UTXO a, UTXO b) {
-  final aIsTaproot =
-      a.address?.startsWith('bc1p') == true ||
-      a.address?.startsWith('tb1p') == true;
-  final bIsTaproot =
-      b.address?.startsWith('bc1p') == true ||
-      b.address?.startsWith('tb1p') == true;
+  final aIsTaproot = _isTaprootCoin(a);
+  final bIsTaproot = _isTaprootCoin(b);
   if (aIsTaproot != bIsTaproot) {
     return aIsTaproot ? 1 : -1;
   }
@@ -83,10 +84,7 @@ int comparePaynymNotificationUtxos(UTXO a, UTXO b) {
 @visibleForTesting
 void validatePaynymNotificationInputs(List<StandardInput> inputs) {
   if (inputs.first.derivePathType == DerivePathType.bip86) {
-    throw PaynymSendException(
-      "Connecting needs a coin that is not on a Taproot address. Send one of "
-      "your coins to this wallet's own SegWit address, then connect again.",
-    );
+    throw PaynymTaprootCoinsException();
   }
 }
 
@@ -664,6 +662,61 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
     throw PaynymSendException("Exhausted unused send addresses!");
   }
 
+  /// Prepares to send one Taproot coin, whole, to this wallet's own SegWit
+  /// address, so that it can pay for a connection. Moving just one does not
+  /// link the others to it.
+  Future<TxData> prepareMoveToSegwit() async {
+    await useSegwitForPaynym();
+
+    final height = await fetchChainHeight();
+    final coins = [
+      for (final utxo in await mainDB.getUTXOs(walletId).findAll())
+        if (_isTaprootCoin(utxo) &&
+            !utxo.isBlocked &&
+            utxo.used != true &&
+            utxo.isConfirmed(
+              height,
+              cryptoCurrency.minConfirms,
+              cryptoCurrency.minCoinbaseConfirms,
+            ))
+          utxo,
+    ]..sort((a, b) => a.value.compareTo(b.value));
+    if (coins.isEmpty) {
+      throw PaynymSendException("This wallet has no confirmed Taproot coin.");
+    }
+
+    // The smallest coin that leaves enough for a few connections, of about 250
+    // vBytes each, after a move of about 100.
+    final feeRate = (await fees).medium;
+    int fee(int vSize) => estimateTxFee(vSize: vSize, feeRatePerKB: feeRate);
+    final wanted =
+        fee(100) + 5 * (cryptoCurrency.dustLimitP2PKH.raw.toInt() + fee(250));
+    final coin = coins.firstWhere(
+      (e) => e.value >= wanted,
+      orElse: () => coins.last,
+    );
+
+    final address = (await getCurrentReceivingAddress())!;
+    final txData = await prepareSend(
+      txData: TxData(
+        recipients: [
+          TxRecipient(
+            address: address.value,
+            amount: Amount(
+              rawValue: BigInt.from(coin.value),
+              fractionDigits: cryptoCurrency.fractionDigits,
+            ),
+            isChange: false,
+            addressType: address.type,
+          ),
+        ],
+        feeRateType: FeeRateType.average,
+        utxos: {StandardInput(coin)},
+      ),
+    );
+    return txData.copyWith(note: "Move to SegWit");
+  }
+
   Future<TxData> prepareNotificationTx({
     required BigInt selectedTxFeeRate,
     required String targetPaymentCodeString,
@@ -680,6 +733,7 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
       // Build list of spendable outputs and totaling their satoshi amount
       for (var i = 0; i < availableOutputs.length; i++) {
         if (availableOutputs[i].isBlocked == false &&
+            availableOutputs[i].used != true &&
             availableOutputs[i].isConfirmed(
                   await fetchChainHeight(),
                   cryptoCurrency.minConfirms,
@@ -689,6 +743,18 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
           spendableOutputs.add(availableOutputs[i]);
           spendableSatoshiValue += BigInt.from(availableOutputs[i].value);
         }
+      }
+
+      // Such as a coin that was just moved from a Taproot address.
+      if (spendableOutputs.every(_isTaprootCoin) &&
+          availableOutputs.any(
+            (e) =>
+                e.used == true ||
+                (!e.isBlocked &&
+                    !_isTaprootCoin(e) &&
+                    !spendableOutputs.contains(e)),
+          )) {
+        throw PaynymCoinPendingException();
       }
 
       if (spendableSatoshiValue < amountToSend.raw) {

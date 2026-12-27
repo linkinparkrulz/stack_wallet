@@ -13,3 +13,22 @@ import '../sw_exception.dart';
 class PaynymSendException extends SWException {
   PaynymSendException(super.message);
 }
+
+/// The wallet only has Taproot coins, which cannot pay for a connection.
+class PaynymTaprootCoinsException extends PaynymSendException {
+  PaynymTaprootCoinsException()
+    : super(
+        "Connecting needs a coin that is not on a Taproot address. Send one "
+        "of your coins to this wallet's own SegWit address, then connect "
+        "again.",
+      );
+}
+
+/// The coin that can pay for a connection is not confirmed yet.
+class PaynymCoinPendingException extends PaynymSendException {
+  PaynymCoinPendingException()
+    : super(
+        "A coin in this wallet has not confirmed yet. Connect again once it "
+        "has.",
+      );
+}

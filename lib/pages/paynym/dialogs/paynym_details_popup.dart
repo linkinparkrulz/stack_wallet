@@ -35,12 +35,12 @@ import '../../../widgets/desktop/secondary_button.dart';
 import '../../../widgets/loading_indicator.dart';
 import '../../../widgets/qr.dart';
 import '../../../widgets/rounded_container.dart';
-import '../../../widgets/stack_dialog.dart';
 import '../../send_view/confirm_transaction_view.dart';
 import '../../send_view/send_view.dart';
 import '../paynym_home_view.dart';
 import '../subwidgets/paynym_bot.dart';
 import 'confirm_paynym_connect_dialog.dart';
+import 'paynym_connect_problem.dart';
 
 class PaynymDetailsPopup extends ConsumerStatefulWidget {
   const PaynymDetailsPopup({
@@ -90,11 +90,10 @@ class _PaynymDetailsPopupState extends ConsumerState<PaynymDetailsPopup> {
       return;
     }
 
-    final rates = await ref.read(pWallets).getWallet(widget.walletId).fees;
-
     TxData preparedTx;
 
     try {
+      final rates = await wallet.fees;
       preparedTx = await wallet.prepareNotificationTx(
         selectedTxFeeRate: rates.medium,
         targetPaymentCodeString: widget.accountLite.code,
@@ -112,13 +111,13 @@ class _PaynymDetailsPopupState extends ConsumerState<PaynymDetailsPopup> {
       if (mounted) {
         canPop = true;
         Navigator.of(context).pop();
+        await showPaynymConnectProblem(
+          context,
+          ref,
+          walletId: widget.walletId,
+          error: e,
+        );
       }
-
-      await showDialog<void>(
-        context: context,
-        builder: (context) =>
-            StackOkDialog(title: "Error", message: e.toString()),
-      );
       return;
     }
 

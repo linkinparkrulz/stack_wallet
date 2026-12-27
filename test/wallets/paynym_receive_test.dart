@@ -7,11 +7,14 @@ import 'package:bip39/bip39.dart' as bip39;
 import 'package:bip47/bip47.dart';
 import 'package:bitcoindart/bitcoindart.dart' as bitcoindart;
 import 'package:coinlib_flutter/coinlib_flutter.dart' as coinlib;
+import 'package:decimal/decimal.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:isar_community/isar.dart';
 import 'package:stackwallet/db/isar/main_db.dart';
 import 'package:stackwallet/electrumx_rpc/cached_electrumx_client.dart';
 import 'package:stackwallet/electrumx_rpc/electrumx_client.dart';
+import 'package:stackwallet/exceptions/wallet/insufficient_balance_exception.dart';
+import 'package:stackwallet/exceptions/wallet/paynym_send_exception.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/v2/transaction_v2.dart';
 import 'package:stackwallet/models/isar/models/isar_models.dart';
 import 'package:stackwallet/models/paynym/paynym_account.dart';
@@ -25,6 +28,7 @@ import 'package:stackwallet/utilities/my_paynym.dart';
 import 'package:stackwallet/utilities/paynym_is_api.dart';
 import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
 import 'package:stackwallet/wallets/isar/models/wallet_info.dart';
+import 'package:stackwallet/wallets/models/tx_data.dart';
 import 'package:stackwallet/wallets/wallet/impl/bitcoin_wallet.dart';
 import 'package:stackwallet/wallets/wallet/wallet.dart';
 import 'package:stackwallet/wallets/wallet/wallet_mixin_interfaces/paynym_interface.dart';
@@ -46,6 +50,9 @@ const _tipHeight = 800000;
 class _Node extends Fake implements ElectrumXClient {
   final Map<String, coinlib.Transaction> txs = {};
   final Map<String, Map<String, dynamic>> json = {};
+
+  /// Transactions that are not in a block yet.
+  final Set<String> unconfirmed = {};
 
   /// Set to make the node unreachable.
   bool offline = false;
@@ -124,6 +131,11 @@ class _Node extends Fake implements ElectrumXClient {
   Future<Map<String, dynamic>> getServerFeatures({String? requestID}) =>
       _answer(() => {"server_version": "electrs/0.10.5"});
 
+  /// 5 sats per vByte.
+  @override
+  Future<Decimal> estimateFee({String? requestID, required int blocks}) =>
+      _answer(() => Decimal.parse("0.00005"));
+
   @override
   Future<Map<String, dynamic>> getBlockHeadTip({String? requestID}) =>
       _answer(() => {"height": _tipHeight});
@@ -149,7 +161,7 @@ class _Node extends Fake implements ElectrumXClient {
         {
           "tx_hash": txid,
           "tx_pos": n,
-          "height": _tipHeight - 9,
+          "height": unconfirmed.contains(txid) ? 0 : _tipHeight - 9,
           "value": output.value.toInt(),
         },
     ],
@@ -640,6 +652,85 @@ void main() {
       await bob.refresh();
       expect(bob.info.mainAddressType, AddressType.p2tr);
       expect(bob.info.isPaynymClaimed, isFalse);
+    });
+  });
+
+  group("connecting with only Taproot coins", () {
+    late String alice;
+    late String taproot;
+
+    Future<TxData> connect() async => bob.prepareNotificationTx(
+      selectedTxFeeRate: (await bob.fees).medium,
+      targetPaymentCodeString: alice,
+    );
+
+    setUp(() async {
+      alice = aliceCode.toString();
+      taproot = (await bob.getCurrentReceivingAddress())!.value;
+      await bob.useSegwitForPaynym();
+    });
+
+    test("one coin can be moved to SegWit, and then pays for it", () async {
+      final small = pay(1500, taproot);
+      final enough = pay(40000, taproot);
+      final large = pay(900000, taproot);
+      await bob.refresh();
+      await expectLater(connect(), throwsA(isA<PaynymTaprootCoinsException>()));
+
+      final move = await bob.prepareMoveToSegwit();
+      final receiving = (await bob.getCurrentReceivingAddress())!;
+      expect(receiving.type, AddressType.p2wpkh);
+      expect(move.usedUTXOs!.single.id, contains(enough));
+      expect(move.recipients!.single.address, receiving.value);
+      expect(move.recipients!.single.isChange, isFalse);
+      final fee = move.fee!.raw.toInt();
+      expect(fee, inInclusiveRange(5 * 95, 5 * 115));
+      expect(move.amountWithoutChange!.raw.toInt(), 40000 - fee);
+
+      // Sent, but the wallet has not synced yet.
+      final spent = (await coins())[enough]!;
+      await MainDB.instance.putUTXO(spent.copyWith(used: true));
+      await expectLater(connect(), throwsA(isA<PaynymCoinPendingException>()));
+      expect(
+        (await bob.prepareMoveToSegwit()).usedUTXOs!.single.id,
+        contains(large),
+      );
+
+      final tx = coinlib.Transaction.fromHex(move.raw!);
+      node.addresses[tx.outputs.single.scriptPubKey.toHex] = receiving.value;
+      final moved = node.add(tx);
+      node.unconfirmed.add(moved);
+      await isar.writeTxn(() => isar.utxos.delete(spent.id));
+      await bob.refresh();
+      await expectLater(connect(), throwsA(isA<PaynymCoinPendingException>()));
+
+      node.unconfirmed.clear();
+      await bob.refresh();
+      final connection = await connect();
+      expect(connection.utxos!.single.id, contains(moved));
+      expect((await coins()).keys, containsAll([small, large]));
+    });
+
+    test("the largest coin is moved if none is large enough", () async {
+      pay(1500, taproot);
+      final larger = pay(3000, taproot);
+      await bob.refresh();
+      expect(
+        (await bob.prepareMoveToSegwit()).usedUTXOs!.single.id,
+        contains(larger),
+      );
+    });
+
+    test("a wallet without coins still needs a deposit", () async {
+      await bob.refresh();
+      await expectLater(
+        connect(),
+        throwsA(isA<InsufficientBalanceException>()),
+      );
+      await expectLater(
+        bob.prepareMoveToSegwit(),
+        throwsA(isA<PaynymSendException>()),
+      );
     });
   });
 

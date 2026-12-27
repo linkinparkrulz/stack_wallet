@@ -37,6 +37,7 @@ import '../../../widgets/rounded_container.dart';
 import '../../../widgets/rounded_white_container.dart';
 import '../../send_view/confirm_transaction_view.dart';
 import '../dialogs/confirm_paynym_connect_dialog.dart';
+import '../dialogs/paynym_connect_problem.dart';
 import 'paynym_bot.dart';
 
 class DesktopPaynymDetails extends ConsumerStatefulWidget {
@@ -79,16 +80,15 @@ class _PaynymDetailsPopupState extends ConsumerState<DesktopPaynymDetails> {
       return;
     }
 
-    final rates = await ref.read(pWallets).getWallet(widget.walletId).fees;
-
     TxData preparedTx;
 
     try {
+      final rates = await wallet.fees;
       preparedTx = await wallet.prepareNotificationTx(
         selectedTxFeeRate: rates.medium,
         targetPaymentCodeString: widget.accountLite.code,
       );
-    } on InsufficientBalanceException catch (e) {
+    } on InsufficientBalanceException catch (_) {
       if (mounted) {
         canPop = true;
         Navigator.of(context, rootNavigator: true).pop();
@@ -96,6 +96,18 @@ class _PaynymDetailsPopupState extends ConsumerState<DesktopPaynymDetails> {
       setState(() {
         _showInsufficientFundsInfo = true;
       });
+      return;
+    } catch (e) {
+      if (mounted) {
+        canPop = true;
+        Navigator.of(context, rootNavigator: true).pop();
+        await showPaynymConnectProblem(
+          context,
+          ref,
+          walletId: widget.walletId,
+          error: e,
+        );
+      }
       return;
     }
 
@@ -128,8 +140,9 @@ class _PaynymDetailsPopupState extends ConsumerState<DesktopPaynymDetails> {
                       // do nothing extra
                     },
                     onSuccessInsteadOfRouteOnSuccess: () {
-                      Navigator.of(context, rootNavigator: true).pop();
-                      Navigator.of(context, rootNavigator: true).pop();
+                      popToPaynymHome(
+                        Navigator.of(context, rootNavigator: true),
+                      );
                       unawaited(
                         showFloatingFlushBar(
                           type: FlushBarType.success,
