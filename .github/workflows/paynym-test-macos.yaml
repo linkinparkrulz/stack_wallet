@@ -43,7 +43,7 @@ jobs:
       - name: Configure app
         run: |
           cd scripts
-          echo "yes" | ./build_app.sh -v 0.0.3 -b "${{ github.run_number }}" \
+          echo "yes" | ./build_app.sh -v 0.0.4 -b "${{ github.run_number }}" \
             -p macos -a stack_wallet -d -s
 
       - name: Get dependencies
@@ -58,10 +58,10 @@ jobs:
         run: |
           scripts/macos_test/sign_and_package.sh \
             "build/macos/Build/Products/Release/Stack PayNym Test.app" \
-            stack-paynym-test-0.0.3-macos.dmg
+            stack-paynym-test-0.0.4-macos.dmg
 
       - uses: actions/upload-artifact@v7
         with:
-          name: stack-paynym-test-0.0.3-macos
-          path: stack-paynym-test-0.0.3-macos.dmg
+          name: stack-paynym-test-0.0.4-macos
+          path: stack-paynym-test-0.0.4-macos.dmg
           if-no-files-found: error
